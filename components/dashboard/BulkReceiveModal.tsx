@@ -2,22 +2,47 @@
 
 import { useMemo, useRef, useState } from "react";
 import { Download, FileScan, Loader2, Plus, Trash2, Upload } from "lucide-react";
-import type { BulkReceiveRow, BulkReceiveResultRow, ProductDTO } from "@/lib/types";
+import type { BulkReceiveRow, BulkReceiveResultRow, ProductDTO, PurchaseDTO } from "@/lib/types";
+import { formatMoney, round2 } from "@/lib/money";
+import { convertQty, purchaseLine, type QtyUnit } from "@/lib/purchase";
+import { BILL_ALIASES } from "@/lib/bill-aliases";
+import type { TaxMode } from "@/lib/gst";
 import { ApiRequestError, api } from "./api-client";
 import { Alert } from "./ui";
 import { parseBill } from "@/lib/bill-parse";
 
+/** Blank pack size, HSN, GST rate and MRP mean "use the product's saved value". */
 interface GridRow {
   key: number;
   name: string;
   unitPrice: string;
   quantity: string;
+  unit: QtyUnit;
+  pricePerM: string;
+  sticksPerPack: string;
+  hsnCode: string;
+  gstRate: string;
+  mrp: string;
 }
 
 let nextKey = 1;
-const emptyRow = (): GridRow => ({ key: nextKey++, name: "", unitPrice: "", quantity: "" });
+const emptyRow = (patch: Partial<GridRow> = {}): GridRow => ({
+  key: nextKey++, name: "", unitPrice: "", quantity: "", unit: "M", pricePerM: "", sticksPerPack: "", hsnCode: "", gstRate: "", mrp: "", ...patch,
+});
 
-const TEMPLATE = "name,unitPrice,quantity\nExisting Product Name,,50\nNew Product Name,199.00,25\n";
+const CSV_HEADER = "name,quantity,unit,pricePerM,sticksPerPack,hsnCode,gstRate,mrp,unitPrice";
+const TEMPLATE = `${CSV_HEADER}\nExisting Product Name,1.5,M,5000,10,24022090,40,,\nNew Product Name,100,PACKS,4200,20,24022090,40,,199.00\n`;
+
+const PRICE_MODES: { value: TaxMode; label: string }[] = [
+  { value: "EXCLUSIVE", label: "Before GST (GST added on top)" },
+  { value: "INCLUSIVE", label: "Includes GST" },
+  { value: "MRP", label: "Includes GST, tax worked on MRP" },
+];
+
+/** Pack size from the supplier item-code mapping, for products never inwarded with one yet. */
+const ALIAS_PACK = new Map(Object.values(BILL_ALIASES).map((a) => [a.product.trim().toLowerCase(), a.sticksPerPack]));
+
+const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 
 /** Minimal CSV parser: comma-separated, double-quote escaping (a "" inside a quoted field is a literal quote). */
 function parseCsv(text: string): string[][] {
@@ -49,17 +74,16 @@ function rowsFromCsv(text: string): GridRow[] {
   const parsed = parseCsv(text);
   if (parsed.length === 0) return [];
   const header = parsed[0].map((h) => h.trim().toLowerCase());
-  const col = (name: string) => header.indexOf(name);
-  const iName = col("name");
-  const iPrice = col("unitprice");
-  const iQty = col("quantity");
-  const dataRows = iName >= 0 || iPrice >= 0 || iQty >= 0 ? parsed.slice(1) : parsed;
-  return dataRows.map((r) => ({
-    key: nextKey++,
-    name: (iName >= 0 ? r[iName] : r[0])?.trim() ?? "",
-    unitPrice: (iPrice >= 0 ? r[iPrice] : r[1])?.trim() ?? "",
-    quantity: (iQty >= 0 ? r[iQty] : r[2])?.trim() ?? "",
-  }));
+  const names = CSV_HEADER.toLowerCase().split(",");
+  const hasHeader = header.some((h) => names.includes(h));
+  return (hasHeader ? parsed.slice(1) : parsed).map((r) => {
+    // Without a header row the columns are taken in the template's order.
+    const get = (col: string) => r[hasHeader ? header.indexOf(col.toLowerCase()) : names.indexOf(col.toLowerCase())]?.trim() ?? "";
+    return emptyRow({
+      name: get("name"), quantity: get("quantity"), unit: /^p/i.test(get("unit")) ? "PACK" : "M", pricePerM: get("pricePerM"),
+      sticksPerPack: get("sticksPerPack"), hsnCode: get("hsnCode"), gstRate: get("gstRate"), mrp: get("mrp"), unitPrice: get("unitPrice"),
+    });
+  });
 }
 
 /** Sentinel <select> value meaning "type a brand-new product name instead of picking one". */
@@ -68,19 +92,24 @@ const NEW_PRODUCT = "__new__";
 export default function BulkReceiveModal({
   products,
   onDone,
-  knownRefs = [],
+  purchases = [],
 }: {
   products: ProductDTO[];
   onDone: (message: string) => Promise<void>;
-  /** Supplier references of earlier inwards, used to warn when an uploaded bill number was already received. */
-  knownRefs?: string[];
+  /** Bills already entered: pre-fills the supplier and warns when a bill number repeats. */
+  purchases?: PurchaseDTO[];
 }) {
   const sortedProducts = useMemo(() => [...products].sort((a, b) => a.name.localeCompare(b.name)), [products]);
   /** Case-insensitive lookup so CSV/pasted names still map onto the dropdown's exact product names. */
   const productByName = useMemo(() => new Map(products.map((p) => [p.name.trim().toLowerCase(), p])), [products]);
   const [newProductKeys, setNewProductKeys] = useState<Set<number>>(new Set());
   const [rows, setRows] = useState<GridRow[]>([emptyRow()]);
-  const [supplierRef, setSupplierRef] = useState("");
+  /** null = not typed yet, so the last bill's supplier is shown. */
+  const [typedSupplier, setTypedSupplier] = useState<{ name: string; gstin: string } | null>(null);
+  const supplier = typedSupplier ?? { name: purchases[0]?.supplierName ?? "", gstin: purchases[0]?.supplierGstin ?? "" };
+  const [invoiceNo, setInvoiceNo] = useState("");
+  const [invoiceDate, setInvoiceDate] = useState("");
+  const [priceMode, setPriceMode] = useState<TaxMode>("EXCLUSIVE");
   const [pasteText, setPasteText] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -91,7 +120,11 @@ export default function BulkReceiveModal({
   const [scanning, setScanning] = useState(false);
   const [scanStatus, setScanStatus] = useState("");
   const [scanNotes, setScanNotes] = useState<string[]>([]);
-  const [scanDuplicate, setScanDuplicate] = useState<string | null>(null);
+
+  const typedNo = invoiceNo.trim().toUpperCase();
+  const duplicate = typedNo
+    ? purchases.find((p) => p.invoiceNo === typedNo && p.supplierGstin === supplier.gstin.trim().toUpperCase())
+    : undefined;
 
   function loadRows(text: string) {
     const parsed = rowsFromCsv(text);
@@ -124,7 +157,6 @@ export default function BulkReceiveModal({
     setScanStatus("Getting ready…");
     setError(null);
     setScanNotes([]);
-    setScanDuplicate(null);
     try {
       const { readBillText } = await import("@/lib/bill-scan");
       const { text, confidence } = await readBillText(picked, (status, p) =>
@@ -149,23 +181,23 @@ export default function BulkReceiveModal({
       const newKeys = new Set<number>();
       const notes = [...result.warnings];
       const filled: GridRow[] = result.lines.map((l) => {
-        const row: GridRow = { key: nextKey++, name: l.productName ?? l.billText, unitPrice: "", quantity: String(l.quantity) };
+        const row = emptyRow({
+          name: l.productName ?? l.billText,
+          quantity: String(l.milles ?? l.quantity),
+          unit: l.milles === undefined ? "PACK" : "M",
+          sticksPerPack: l.sticksPerPack ? String(l.sticksPerPack) : "",
+        });
         if (!l.productName) {
           newKeys.add(row.key);
-          notes.push(`"${l.billText}" didn't match an existing product — pick the right product in its row, or give it a price to add it as new.`);
+          notes.push(`"${l.billText}" didn't match an existing product — pick the right product in its row, or give it a selling price to add it as new.`);
         } else if (l.note) notes.push(`${l.productName}: ${l.note}`);
         return row;
       });
       setNewProductKeys(newKeys);
       setRows(filled);
-      const ref = [result.invoiceNumber, result.invoiceDate].filter(Boolean).join(" · ");
-      if (ref) setSupplierRef(ref);
-      if (result.invoiceNumber) {
-        const inv = result.invoiceNumber.toLowerCase();
-        const dup = knownRefs.find((r) => r.toLowerCase().includes(inv));
-        setScanDuplicate(dup ?? null);
-      }
-      notes.push("Scanned text can have mistakes — compare every product and quantity with the bill.");
+      if (result.invoiceNumber) setInvoiceNo(result.invoiceNumber);
+      if (result.invoiceDate) setInvoiceDate(result.invoiceDate.split("-").reverse().join("-"));
+      notes.push("Scanned text can have mistakes — compare every product and quantity with the bill. Prices are not read: type the price per M on each row.");
       setScanNotes(notes);
       setSummary(null);
       setRowErrors(new Map());
@@ -190,36 +222,73 @@ export default function BulkReceiveModal({
   const update = (key: number, patch: Partial<GridRow>) =>
     setRows((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)));
 
+  /** The row with the product's saved values filled into whatever was left blank. */
+  function resolve(r: GridRow) {
+    const p = productByName.get(r.name.trim().toLowerCase());
+    const sticks = r.sticksPerPack || String(p?.sticksPerPack ?? ALIAS_PACK.get(r.name.trim().toLowerCase()) ?? "");
+    const hsn = r.hsnCode || (p?.hsnCode ?? "");
+    const rate = r.gstRate || String(p?.gstRate ?? 40);
+    const mrp = r.mrp || String(p?.mrp ?? "");
+    const quantity = Number(r.quantity);
+    const packs = quantity > 0 && Number(sticks) >= 1 ? convertQty(quantity, r.unit, Number(sticks)).packs : null;
+    const figures = purchaseLine({
+      mode: priceMode, quantity, unit: r.unit, sticksPerPack: Number(sticks), pricePerM: Number(r.pricePerM), gstRate: Number(rate), mrp: Number(mrp) || null,
+    });
+    return { sticks, hsn, rate, mrp, packs, figures };
+  }
+
+  const isNewRow = (r: GridRow) => newProductKeys.has(r.key);
+  const filledRows = rows.filter((r) => r.name.trim() || r.quantity.trim() || r.pricePerM.trim());
+  const resolved = filledRows.map((r) => resolve(r));
+  const ready =
+    filledRows.length > 0 &&
+    filledRows.every((r, i) => r.name.trim() && resolved[i].figures && /^\d{4,8}$/.test(resolved[i].hsn.trim()) && (!isNewRow(r) || Number(r.unitPrice) > 0));
+  const headerReady = supplier.name.trim() && supplier.gstin.trim().length === 15 && typedNo && invoiceDate && !duplicate;
+  const total = (pick: (f: { taxable: number; tax: number; amount: number }) => number) =>
+    round2(resolved.reduce((sum, x) => sum + (x.figures ? pick(x.figures) : 0), 0));
+
   async function submit() {
     setSubmitting(true);
     setError(null);
     setRowErrors(new Map());
     setSummary(null);
     try {
-      const payloadRows: BulkReceiveRow[] = rows.filter((r) => r.name.trim() || r.quantity.trim()).map((r) => ({
+      const payloadRows: BulkReceiveRow[] = filledRows.map((r, i) => ({
         name: r.name.trim(),
-        unitPrice: r.unitPrice.trim() ? Number.parseFloat(r.unitPrice) : undefined,
-        quantity: Number.parseInt(r.quantity, 10),
+        unitPrice: isNewRow(r) ? Number(r.unitPrice) : undefined,
+        quantity: Number(r.quantity),
+        unit: r.unit,
+        pricePerM: Number(r.pricePerM),
+        sticksPerPack: Number(resolved[i].sticks),
+        hsnCode: resolved[i].hsn.trim(),
+        gstRate: Number(resolved[i].rate),
+        mrp: priceMode === "MRP" ? Number(resolved[i].mrp) : undefined,
       }));
-      const { results } = await api.bulkReceive({ rows: payloadRows, supplierRef: supplierRef.trim() || undefined });
+      const { results } = await api.bulkReceive({
+        supplierName: supplier.name.trim(), supplierGstin: supplier.gstin.trim(), invoiceNo: typedNo, invoiceDate, priceMode, rows: payloadRows,
+      });
+      // Clear the bill so a second tap can't post it again.
+      setRows([emptyRow()]);
+      setNewProductKeys(new Set());
+      setInvoiceNo("");
+      setInvoiceDate("");
+      setPasteText("");
+      setScanNotes([]);
       setSummary(results);
       await onDone(
-        `${results.filter((r) => r.action === "RESTOCK").length} restocked, ${results.filter((r) => r.action === "CREATE").length} created`,
+        `Bill ${typedNo} inwarded: ${results.filter((r) => r.action === "RESTOCK").length} restocked, ${results.filter((r) => r.action === "CREATE").length} created`,
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Upload failed");
       const errors = (err instanceof ApiRequestError ? err.details : undefined) as
         | { errors?: { row: number; error: string }[] }
         | undefined;
-      if (errors?.errors) setRowErrors(new Map(errors.errors.map((e) => [e.row, e.error])));
+      // Server row numbers count the filled rows only; keep them by row key.
+      if (errors?.errors) setRowErrors(new Map(errors.errors.map((e) => [filledRows[e.row - 1]?.key ?? 0, e.error])));
     } finally {
       setSubmitting(false);
     }
   }
-
-  const isNewRow = (r: GridRow) => newProductKeys.has(r.key);
-
-  const validRowCount = rows.filter((r) => r.name.trim() && r.quantity.trim() && Number.parseInt(r.quantity, 10) > 0).length;
 
   return (
     <div className="space-y-4">
@@ -258,9 +327,6 @@ export default function BulkReceiveModal({
         </button>
       </div>
 
-      {scanDuplicate && (
-        <Alert kind="warning">This bill number looks already inwarded: {scanDuplicate}. Check before posting it again.</Alert>
-      )}
       {scanNotes.length > 0 && (
         <Alert kind="warning">
           <p className="font-semibold">Check before posting — read from the bill:</p>
@@ -277,61 +343,73 @@ export default function BulkReceiveModal({
         <textarea
           id="paste-rows"
           className="input h-20 font-mono text-xs"
-          placeholder={"name,unitPrice,quantity\nExisting Product Name,,50"}
+          placeholder={`${CSV_HEADER}\nExisting Product Name,1.5,M,5000`}
           value={pasteText}
           onChange={(e) => setPasteText(e.target.value)}
           onBlur={() => pasteText.trim() && loadRows(pasteText)}
         />
       </div>
 
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div>
+          <label className="label" htmlFor="sup-name">Supplier name</label>
+          <input id="sup-name" className="input" maxLength={120} value={supplier.name} onChange={(e) => setTypedSupplier({ ...supplier, name: e.target.value })} />
+        </div>
+        <div>
+          <label className="label" htmlFor="sup-gstin">Supplier GSTIN</label>
+          <input id="sup-gstin" className="input uppercase" maxLength={15} value={supplier.gstin} onChange={(e) => setTypedSupplier({ ...supplier, gstin: e.target.value.toUpperCase() })} />
+        </div>
+        <div>
+          <label className="label" htmlFor="sup-inv">Supplier invoice number</label>
+          <input id="sup-inv" className="input uppercase" maxLength={40} value={invoiceNo} onChange={(e) => setInvoiceNo(e.target.value)} />
+        </div>
+        <div>
+          <label className="label" htmlFor="sup-date">Invoice date</label>
+          <input id="sup-date" type="date" className="input" max={today()} value={invoiceDate} onChange={(e) => setInvoiceDate(e.target.value)} />
+        </div>
+        <div className="sm:col-span-2">
+          <label className="label" htmlFor="price-mode">Price per M on this bill</label>
+          <select id="price-mode" className="input" value={priceMode} onChange={(e) => setPriceMode(e.target.value as TaxMode)}>
+            {PRICE_MODES.map((m) => (
+              <option key={m.value} value={m.value}>{m.label}</option>
+            ))}
+          </select>
+        </div>
+      </div>
+      {duplicate && <Alert kind="warning">Bill {duplicate.invoiceNo} from this supplier is already inwarded.</Alert>}
+
       <p className="text-xs text-muted-foreground">
-        Pick the product from the list and enter the <b>quantity</b> to add to its stock.
-        Choose <b>+ New product…</b> only for a product that isn't in Inventory yet — then a unit price is required.
+        <b>Price is always per M</b> (1,000 sticks). Choose whether each quantity is in <b>M</b> or <b>packs</b>.
+        Choose <b>+ New product…</b> only for a product that isn't in Inventory yet — then a selling price is required.
       </p>
 
-      <div>
-        <label className="label" htmlFor="supplier-ref">Supplier / bill reference</label>
-        <input
-          id="supplier-ref"
-          className="input"
-          value={supplierRef}
-          onChange={(e) => setSupplierRef(e.target.value)}
-          placeholder="Optional — recorded against every row in this batch"
-          maxLength={120}
-        />
-      </div>
-
-      <div className="overflow-x-auto rounded-lg border border-border">
-        <table className="min-w-full divide-y divide-border text-sm">
-          <thead className="bg-secondary">
-            <tr>
-              <th className="th">Product name</th>
-              <th className="th">Price (new only)</th>
-              <th className="th">Qty</th>
-              <th className="th w-8" />
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border">
-            {rows.map((r, i) => (
-              <tr key={r.key} className={rowErrors.has(i + 1) ? "bg-danger" : ""}>
-                <td className="p-1 min-w-48">
+      <div className="space-y-3">
+        {rows.map((r) => {
+          const x = resolve(r);
+          const field = (label: string, value: string, key: keyof GridRow, mode: "decimal" | "numeric" = "decimal") => (
+            <label className="min-w-0">
+              <span className="label">{label}</span>
+              <input className="input py-1" inputMode={mode} value={value} onChange={(e) => update(r.key, { [key]: e.target.value })} />
+            </label>
+          );
+          return (
+            <div key={r.key} className={`space-y-2 rounded-lg border p-3 ${rowErrors.has(r.key) ? "border-danger-foreground bg-danger" : "border-border"}`}>
+              <div className="flex items-start gap-2">
+                <div className="min-w-0 flex-1">
                   <select
                     className="input py-1"
                     aria-label="Product"
-                    value={isNewRow(r) ? NEW_PRODUCT : productByName.has(r.name.trim().toLowerCase()) ? r.name : ""}
+                    value={isNewRow(r) ? NEW_PRODUCT : (productByName.get(r.name.trim().toLowerCase())?.name ?? "")}
                     onChange={(e) => {
                       const v = e.target.value;
-                      if (v === NEW_PRODUCT) {
-                        setNewProductKeys((prev) => new Set(prev).add(r.key));
-                        update(r.key, { name: "" });
-                      } else {
-                        setNewProductKeys((prev) => {
-                          const next = new Set(prev);
-                          next.delete(r.key);
-                          return next;
-                        });
-                        update(r.key, { name: v, unitPrice: "" });
-                      }
+                      setNewProductKeys((prev) => {
+                        const next = new Set(prev);
+                        if (v === NEW_PRODUCT) next.add(r.key);
+                        else next.delete(r.key);
+                        return next;
+                      });
+                      // A different product brings its own pack size, HSN, rate and MRP.
+                      update(r.key, { name: v === NEW_PRODUCT ? "" : v, unitPrice: "", sticksPerPack: "", hsnCode: "", gstRate: "", mrp: "" });
                     }}
                   >
                     <option value="">Select product…</option>
@@ -341,48 +419,58 @@ export default function BulkReceiveModal({
                     <option value={NEW_PRODUCT}>+ New product…</option>
                   </select>
                   {isNewRow(r) && (
-                    <input
-                      className="input mt-1 py-1"
-                      value={r.name}
-                      onChange={(e) => update(r.key, { name: e.target.value })}
-                      placeholder="New product name"
-                    />
+                    <input className="input mt-1 py-1" value={r.name} onChange={(e) => update(r.key, { name: e.target.value })} placeholder="New product name" />
                   )}
-                </td>
-                <td className="p-1">
-                  <input
-                    className="input py-1"
-                    value={r.unitPrice}
-                    disabled={!isNewRow(r)}
-                    placeholder={isNewRow(r) ? "Required" : "—"}
-                    onChange={(e) => update(r.key, { unitPrice: e.target.value })}
-                  />
-                </td>
-                <td className="p-1">
-                  <input className="input py-1" value={r.quantity} onChange={(e) => update(r.key, { quantity: e.target.value })} />
-                </td>
-                <td className="p-1">
-                  <button
-                    type="button"
-                    className="rounded p-1.5 text-muted-foreground hover:bg-danger hover:text-danger-foreground disabled:opacity-30"
-                    disabled={rows.length === 1}
-                    onClick={() => setRows((prev) => prev.filter((x) => x.key !== r.key))}
-                    aria-label="Remove row"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </td>
-                {rowErrors.has(i + 1) && (
-                  <td colSpan={4} className="px-2 pb-1 text-xs text-danger-foreground">{rowErrors.get(i + 1)}</td>
-                )}
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                </div>
+                <button
+                  type="button"
+                  className="rounded p-1.5 text-muted-foreground hover:bg-danger hover:text-danger-foreground disabled:opacity-30"
+                  disabled={rows.length === 1}
+                  onClick={() => setRows((prev) => prev.filter((y) => y.key !== r.key))}
+                  aria-label="Remove row"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+                <div className="min-w-0">
+                  <span className="label">Quantity</span>
+                  <div className="flex gap-1">
+                    <input className="input min-w-0 flex-1 py-1" inputMode="decimal" aria-label="Quantity" value={r.quantity} onChange={(e) => update(r.key, { quantity: e.target.value })} />
+                    <select className="input !w-auto shrink-0 py-1" aria-label="Quantity unit" value={r.unit} onChange={(e) => update(r.key, { unit: e.target.value as QtyUnit })}>
+                      <option value="M">M</option>
+                      <option value="PACK">Packs</option>
+                    </select>
+                  </div>
+                </div>
+                {field("Price per M", r.pricePerM, "pricePerM")}
+                {field("Sticks per pack", x.sticks, "sticksPerPack", "numeric")}
+                {field("HSN", x.hsn, "hsnCode", "numeric")}
+                {field("GST %", x.rate, "gstRate")}
+                {priceMode === "MRP" && field("MRP per pack", x.mrp, "mrp")}
+                {isNewRow(r) && field("Selling price", r.unitPrice, "unitPrice")}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {x.figures
+                  ? `${x.figures.packs} packs · Taxable ${formatMoney(x.figures.taxable)} · GST ${formatMoney(x.figures.tax)} · Amount ${formatMoney(x.figures.amount)}`
+                  : r.quantity && Number(x.sticks) >= 1 && x.packs === null
+                    ? "This quantity isn't a whole number of packs."
+                    : "Fill in quantity, price per M and sticks per pack to see the figures."}
+              </p>
+              {rowErrors.has(r.key) && <p className="text-xs text-danger-foreground">{rowErrors.get(r.key)}</p>}
+            </div>
+          );
+        })}
       </div>
       <button type="button" className="btn btn-secondary" onClick={() => setRows((prev) => [...prev, emptyRow()])}>
         <Plus className="h-4 w-4" /> Add row
       </button>
+
+      <dl className="grid grid-cols-3 gap-2 rounded-lg border border-border p-3 text-center text-sm">
+        <div><dt className="text-xs text-muted-foreground">Taxable</dt><dd className="font-semibold tabular-nums">{formatMoney(total((f) => f.taxable))}</dd></div>
+        <div><dt className="text-xs text-muted-foreground">GST</dt><dd className="font-semibold tabular-nums">{formatMoney(total((f) => f.tax))}</dd></div>
+        <div><dt className="text-xs text-muted-foreground">Bill amount</dt><dd className="font-semibold tabular-nums">{formatMoney(total((f) => f.amount))}</dd></div>
+      </dl>
 
       {error && <Alert kind="error">{error}</Alert>}
       {summary && (
@@ -395,9 +483,9 @@ export default function BulkReceiveModal({
         </Alert>
       )}
 
-      <button type="button" className="btn btn-primary w-full" disabled={submitting || validRowCount === 0} onClick={() => void submit()}>
+      <button type="button" className="btn btn-primary w-full" disabled={submitting || !ready || !headerReady} onClick={() => void submit()}>
         {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-        Submit {validRowCount} row{validRowCount === 1 ? "" : "s"}
+        Inward bill ({filledRows.length} row{filledRows.length === 1 ? "" : "s"})
       </button>
     </div>
   );

@@ -5,98 +5,89 @@ import { authorize } from "@/lib/auth";
 import { bulkReceiveSchema } from "@/lib/validation";
 import { round2 } from "@/lib/money";
 import { reserveProductCode } from "@/lib/product-codes";
+import { financialYear, purchaseLine, type PurchaseFigures } from "@/lib/purchase";
 import type { BulkReceiveResponse, BulkReceiveResultRow } from "@/lib/types";
 
 const nameKey = (name: string) => name.trim().toLowerCase();
 
 /**
- * Bulk stock-inwarding upload (CSV or the in-app grid both post the same row shape here).
- * Admin only — receiving stock is now exclusively an admin action.
+ * Inwarding one supplier bill (typed, CSV or scanned: all post the same shape here). Admin only.
  *
- * Each row either tops up an existing product (matched by name, case-insensitively) or, when
- * no product has that name, creates a new one at the next free product code. All rows are resolved and
- * validated first; if any row has a problem, nothing is written — the whole upload is
- * rejected with every row's error so it can be fixed and resubmitted, rather than applying
- * part of a batch.
+ * Saves the bill with its prices and tax (for the purchase GST reports) and adds the packs to stock.
+ * Each row tops up the product of that name (case-insensitive) or creates it. All rows are checked
+ * first; if any has a problem, nothing is written.
  */
 export async function POST(req: Request) {
   try {
     const user = await authorize(req, ["admin"]);
-    const { rows, supplierRef } = await parseBody(req, bulkReceiveSchema);
+    const input = await parseBody(req, bulkReceiveSchema);
+    const { rows, supplierName, supplierGstin, invoiceNo, invoiceDate, priceMode } = input;
+
+    const date = new Date(`${invoiceDate}T00:00:00+05:30`);
+    if (Number.isNaN(date.getTime())) throw new HttpError(400, "Invoice date is not a real date");
+    if (date.getTime() > Date.now()) throw new HttpError(400, "Invoice date is in the future");
+    const fy = financialYear(invoiceDate);
+    const supplierRef = `${invoiceNo} · ${supplierName}`;
 
     const results = await prisma.$transaction(async (tx) => {
+      const dup = await tx.purchase.findUnique({
+        where: { supplierGstin_invoiceNo_financialYear: { supplierGstin, invoiceNo, financialYear: fy } },
+        select: { id: true },
+      });
+      if (dup) throw new HttpError(409, `Bill ${invoiceNo} from this supplier is already inwarded`);
+
       const existingByName = new Map(
         (await tx.product.findMany({ select: { id: true, name: true } })).map((p) => [nameKey(p.name), p]),
       );
 
       const errors: { row: number; error: string }[] = [];
-      const plan: (
-        | { row: number; action: "RESTOCK"; productId: string; quantity: number }
-        | { row: number; action: "CREATE"; name: string; unitPrice: number; quantity: number }
-      )[] = [];
-
-      rows.forEach((r, i) => {
-        const rowNum = i + 1;
-        const existing = existingByName.get(nameKey(r.name));
-
-        if (existing) {
-          plan.push({ row: rowNum, action: "RESTOCK", productId: existing.id, quantity: r.quantity });
-          return;
-        }
-
-        if (r.unitPrice === undefined) {
-          errors.push({
-            row: rowNum,
-            error: `"${r.name}" isn't an existing product — give a unit price to create it, or check the spelling to restock an existing one`,
-          });
-          return;
-        }
-        plan.push({ row: rowNum, action: "CREATE", name: r.name, unitPrice: round2(r.unitPrice), quantity: r.quantity });
-      });
-
-      // Two new rows creating the same brand-new product name would both "succeed" alone
-      // but collide on the unique name constraint — catch that before writing anything.
       const newNames = new Map<string, number>();
-      for (const p of plan) {
-        if (p.action !== "CREATE") continue;
-        const key = p.name.trim().toLowerCase();
-        if (newNames.has(key)) {
-          errors.push({ row: p.row, error: `"${p.name}" is already used earlier in this upload (row ${newNames.get(key)})` });
-        } else {
-          newNames.set(key, p.row);
+      const figures: PurchaseFigures[] = [];
+      rows.forEach((r, i) => {
+        const row = i + 1;
+        const f = purchaseLine({ mode: priceMode, quantity: r.quantity, unit: r.unit, sticksPerPack: r.sticksPerPack, pricePerM: r.pricePerM, gstRate: r.gstRate, mrp: r.mrp ?? null });
+        if (!f) {
+          errors.push({ row, error: priceMode === "MRP" && !r.mrp ? "Enter the MRP per pack" : "The quantity doesn't come to a whole number of packs" });
+        } else figures[i] = f;
+        if (existingByName.has(nameKey(r.name))) return;
+        if (r.unitPrice === undefined) {
+          errors.push({ row, error: `"${r.name}" isn't an existing product — give a selling price to create it, or check the spelling` });
         }
-      }
-
+        const earlier = newNames.get(nameKey(r.name));
+        if (earlier) errors.push({ row, error: `"${r.name}" is already used earlier in this bill (row ${earlier})` });
+        else newNames.set(nameKey(r.name), row);
+      });
       if (errors.length > 0) {
-        throw new HttpError(400, `${errors.length} row${errors.length === 1 ? "" : "s"} could not be processed`, { errors });
+        throw new HttpError(400, `${errors.length} problem${errors.length === 1 ? "" : "s"} in the rows`, { errors });
       }
 
       const out: BulkReceiveResultRow[] = [];
-      for (const p of plan) {
-        if (p.action === "RESTOCK") {
-          const updated = await tx.product.update({ where: { id: p.productId }, data: { stockQty: { increment: p.quantity } } });
-          await tx.stockMovement.create({
-            data: { productId: p.productId, change: p.quantity, type: "RECEIVE", reason: "Bulk upload", supplierRef: supplierRef || null, staffId: user.id },
-          });
-          out.push({ row: p.row, action: "RESTOCK", productId: updated.id, productCode: updated.productCode, productName: updated.name, newStockQty: updated.stockQty });
-        } else {
-          const productCode = await reserveProductCode(tx, undefined);
-          const created = await tx.product.create({ data: { productCode, name: p.name, unitPrice: p.unitPrice, stockQty: p.quantity } });
-          if (p.quantity > 0) {
-            await tx.stockMovement.create({
+      const lines = [];
+      for (const [i, r] of rows.entries()) {
+        const f = figures[i];
+        const existing = existingByName.get(nameKey(r.name));
+        const product = existing
+          ? await tx.product.update({ where: { id: existing.id }, data: { stockQty: { increment: f.packs }, sticksPerPack: r.sticksPerPack } })
+          : await tx.product.create({
               data: {
-                productId: created.id,
-                change: p.quantity,
-                type: "RECEIVE",
-                reason: "Bulk upload — opening stock",
-                supplierRef: supplierRef || null,
-                staffId: user.id,
+                productCode: await reserveProductCode(tx, undefined), name: r.name, unitPrice: round2(r.unitPrice!), stockQty: f.packs,
+                sticksPerPack: r.sticksPerPack, hsnCode: r.hsnCode, gstRate: r.gstRate, mrp: r.mrp ?? null,
               },
             });
-          }
-          out.push({ row: p.row, action: "CREATE", productId: created.id, productCode: created.productCode, productName: created.name, newStockQty: created.stockQty });
-        }
+        await tx.stockMovement.create({
+          data: { productId: product.id, change: f.packs, type: "RECEIVE", reason: existing ? "Purchase" : "Purchase — new product", supplierRef, staffId: user.id },
+        });
+        lines.push({
+          productId: product.id, hsnCode: r.hsnCode, gstRate: r.gstRate, quantity: r.quantity, quantityUnit: r.unit,
+          sticksPerPack: r.sticksPerPack, packs: f.packs, pricePerM: r.pricePerM, mrp: priceMode === "MRP" ? r.mrp : null,
+          taxable: f.taxable, taxAmt: f.tax, amount: f.amount,
+        });
+        out.push({ row: i + 1, action: existing ? "RESTOCK" : "CREATE", productId: product.id, productCode: product.productCode, productName: product.name, newStockQty: product.stockQty });
       }
+
+      await tx.purchase.create({
+        data: { supplierName, supplierGstin, invoiceNo, invoiceDate: date, financialYear: fy, priceMode, createdById: user.id, lines: { create: lines } },
+      });
       return out;
     }, { timeout: 60_000, maxWait: 10_000 });
 

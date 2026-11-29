@@ -5,7 +5,7 @@ import { round2 } from "@/lib/money";
 import { computeLine, splitTax, HOME_STATE, type TaxMode } from "@/lib/gst";
 import { irpDocNumber } from "@/lib/invoice-series";
 
-export const REPORT_TYPES = ["gstr1", "gstr3b", "sales-register", "hsn", "einvoice-status", "cancelled"] as const;
+export const REPORT_TYPES = ["gstr1", "gstr3b", "sales-register", "hsn", "einvoice-status", "cancelled", "purchase-register", "purchase-summary"] as const;
 export type ReportType = (typeof REPORT_TYPES)[number];
 
 const include = { outlet: true, items: { include: { product: true }, orderBy: { id: "asc" } } } satisfies Prisma.InvoiceInclude;
@@ -189,4 +189,37 @@ export async function cancelledTable(month: string): Promise<Table> {
     header: ["When", "By", "Invoice no", "Action", "Reason", "Number reused"],
     rows: list.filter((a) => { const d = new Date(a.at); return d >= gte && d < lt; }).map((a): Row => [`${istDisplay(new Date(a.at))} ${new Date(a.at).toLocaleTimeString("en-IN", { timeZone: IST, hour: "2-digit", minute: "2-digit" })}`, a.by, a.invoiceNumber, a.action === "CANCEL" ? "Cancelled" : "Returned to Pending", a.reason, a.numberReused ? "Yes" : "No"]),
   };
+}
+
+/** Supplier bills dated in the month, one row per line, with the supplier's state deciding CGST+SGST or IGST. */
+async function purchaseLines(month: string) {
+  const bills = await prisma.purchase.findMany({
+    where: { invoiceDate: monthRange(month) },
+    include: { lines: { include: { product: { select: { name: true } } } } },
+    orderBy: [{ invoiceDate: "asc" }, { createdAt: "asc" }],
+  });
+  return bills.flatMap((bill) =>
+    bill.lines.map((l) => ({ ...l, bill, milles: Math.round(l.packs * l.sticksPerPack) / 1000, ...splitTax(l.taxAmt, bill.supplierGstin.slice(0, 2)) })),
+  );
+}
+
+export async function purchaseRegisterTable(month: string): Promise<Table> {
+  const lines = await purchaseLines(month);
+  return {
+    name: "Purchase register",
+    header: ["Invoice date", "Supplier invoice no", "Supplier", "Supplier GSTIN", "Price option", "HSN", "Item", "Qty (M)", "Packs", "Price per M", "MRP per pack", "Rate %", "Taxable", "CGST", "SGST", "IGST", "Total tax", "Amount"],
+    rows: lines.map((l): Row => [istDisplay(l.bill.invoiceDate), l.bill.invoiceNo, l.bill.supplierName, l.bill.supplierGstin, l.bill.priceMode, l.hsnCode, l.product.name, l.milles, l.packs, l.pricePerM, l.mrp, l.gstRate, l.taxable, l.cgst, l.sgst, l.igst, l.taxAmt, l.amount]),
+  };
+}
+
+/** Purchases by HSN and rate with a total row: the input tax figures for GSTR-3B table 4. */
+export async function purchaseSummaryTable(month: string): Promise<Table> {
+  const lines = await purchaseLines(month);
+  const row = (hsn: string, rate: number | null, ls: typeof lines): Row => [
+    hsn, rate, sum(ls.map((l) => l.milles)), sum(ls.map((l) => l.packs)), sum(ls.map((l) => l.taxable)),
+    sum(ls.map((l) => l.igst)), sum(ls.map((l) => l.cgst)), sum(ls.map((l) => l.sgst)), sum(ls.map((l) => l.amount)),
+  ];
+  const rows = [...group(lines, (l) => `${l.hsnCode}|${l.gstRate}`).values()].map((ls) => row(ls[0].hsnCode, ls[0].gstRate, ls));
+  if (rows.length) rows.push(row("TOTAL", null, lines));
+  return { name: "Purchase summary", header: ["HSN", "Rate %", "Qty (M)", "Packs", "Taxable", "IGST", "CGST", "SGST", "Amount"], rows };
 }

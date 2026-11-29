@@ -1,8 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ArrowDownCircle, History, PackagePlus } from "lucide-react";
-import type { ProductDTO, StockMovementDTO } from "@/lib/types";
+import { ArrowDownCircle, History, PackagePlus, ReceiptText, Trash2 } from "lucide-react";
+import type { ProductDTO, PurchaseDTO, StockMovementDTO } from "@/lib/types";
+import { formatMoney } from "@/lib/money";
+import { PageHead } from "./billing-ui";
 import { api } from "./api-client";
 import { Alert, EmptyState, PAGE_SIZE, Pagination, formatDate, usePagination } from "./ui";
 import { DateRangeFilter, type DateRange } from "./date-range";
@@ -49,13 +51,38 @@ export default function InventoryInwarding({
   const receipts = (rangedMovements ?? movements).filter((m) => m.type === "RECEIVE");
   const page = usePagination(receipts);
 
+  const [purchases, setPurchases] = useState<PurchaseDTO[]>([]);
+  const loadPurchases = useCallback(async () => {
+    try {
+      setPurchases(await api.purchases());
+    } catch (err) {
+      setMessage({ kind: "error", text: err instanceof Error ? err.message : "Failed to load purchase bills" });
+    }
+  }, []);
+  useEffect(() => {
+    void loadPurchases();
+  }, [loadPurchases]);
+  const bills = usePagination(purchases);
+
   async function done(text: string) {
     setMessage({ kind: "success", text });
-    await onSaved();
+    await Promise.all([onSaved(), loadPurchases()]);
+  }
+
+  async function remove(p: PurchaseDTO) {
+    if (!window.confirm(`Delete bill ${p.invoiceNo} from ${p.supplierName}? Its packs are taken back out of stock. This can't be undone.`)) return;
+    try {
+      await api.deletePurchase(p.id);
+      await done(`Bill ${p.invoiceNo} deleted and its stock taken back out`);
+      await loadRanged();
+    } catch (err) {
+      setMessage({ kind: "error", text: err instanceof Error ? err.message : "Could not delete the bill" });
+    }
   }
 
   return (
     <div className="space-y-6">
+      <PageHead title="Inventory inwarding" sub="Enter the supplier bill with its price per M. Stock goes up and the bill joins the purchase GST reports." />
       {message && <Alert kind={message.kind}>{message.text}</Alert>}
 
       <div className="card p-5">
@@ -64,9 +91,42 @@ export default function InventoryInwarding({
           <h2 className="mt-1 flex items-center gap-2 text-lg font-bold tracking-[-.02em]">
             <PackagePlus className="h-5 w-5 text-primary" /> Record inventory purchase
           </h2>
-          <p className="mt-1 text-sm text-muted-foreground">Post an incoming bill and increase warehouse stock immediately.</p>
+          <p className="mt-1 text-sm text-muted-foreground">All figures are saved as entered, so check the totals against the paper bill.</p>
         </div>
-        <BulkReceiveModal products={products} onDone={done} knownRefs={movements.filter((m) => m.type === "RECEIVE" && m.supplierRef).map((m) => m.supplierRef as string)} />
+        <BulkReceiveModal products={products} onDone={done} purchases={purchases} />
+      </div>
+
+      <div className="card">
+        <h2 className="flex items-center gap-2 border-b border-border px-5 py-3 font-semibold">
+          <ReceiptText className="h-4 w-4 text-primary" /> Purchase bills
+        </h2>
+        {purchases.length === 0 ? (
+          <EmptyState>No purchase bills with prices yet.</EmptyState>
+        ) : (
+          <ul className="divide-y divide-border">
+            {bills.pageItems.map((p) => (
+              <li key={p.id} className="flex items-start justify-between gap-3 px-5 py-2.5 text-sm">
+                <details className="min-w-0 flex-1">
+                  <summary className="cursor-pointer">
+                    <span className="font-medium">{p.invoiceNo} · {p.supplierName}</span>
+                    <span className="block text-xs text-muted-foreground">
+                      {p.invoiceDate.split("-").reverse().join("-")} · Taxable {formatMoney(p.taxable)} · GST {formatMoney(p.tax)} · Total {formatMoney(p.amount)}
+                    </span>
+                  </summary>
+                  <ul className="mt-1 text-xs text-muted-foreground">
+                    {p.lines.map((l) => (
+                      <li key={l.id}>{l.productName}: {l.quantity} {l.quantityUnit === "M" ? "M" : "packs"} @ {formatMoney(l.pricePerM)}/M = {l.packs} packs</li>
+                    ))}
+                  </ul>
+                </details>
+                <button type="button" className="rounded p-1.5 text-muted-foreground hover:bg-danger hover:text-danger-foreground" onClick={() => void remove(p)} aria-label={`Delete bill ${p.invoiceNo}`}>
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <Pagination page={bills.page} totalPages={bills.totalPages} totalItems={bills.totalItems} pageSize={PAGE_SIZE} onPageChange={bills.setPage} />
       </div>
 
       <div className="card">

@@ -31,6 +31,8 @@ export interface LoginResponse {
 
 export interface ProductDTO {
   id: string;
+  /** Admin and stock only. */
+  sticksPerPack?: number | null;
   /** Human-facing sequential number shown and sorted on in the UI. */
   productCode: number;
   name: string;
@@ -600,15 +602,41 @@ export interface CreateProductInput {
 export interface BulkReceiveRow {
   /** Matched case-insensitively against existing product names: a match restocks it, no match creates a new product. */
   name: string;
-  /** Required only when the name doesn't match an existing product (i.e. a new product is created). */
+  /** Selling price; required only when a new product is created. */
   unitPrice?: number;
   quantity: number;
+  /** "M" = thousands of sticks. */
+  unit: "M" | "PACK";
+  /** Purchase price per M. */
+  pricePerM: number;
+  sticksPerPack: number;
+  hsnCode: string;
+  gstRate: number;
+  /** MRP per pack; needed when priceMode is MRP. */
+  mrp?: number;
 }
 
+/** One supplier bill. */
 export interface BulkReceiveInput {
+  supplierName: string;
+  supplierGstin: string;
+  invoiceNo: string;
+  /** YYYY-MM-DD */
+  invoiceDate: string;
+  priceMode: "MRP" | "INCLUSIVE" | "EXCLUSIVE";
   rows: BulkReceiveRow[];
-  /** Applied to every StockMovement row this upload creates — one supplier bill covering the whole batch. */
-  supplierRef?: string;
+}
+
+export interface PurchaseDTO {
+  id: string;
+  supplierName: string;
+  supplierGstin: string;
+  invoiceNo: string;
+  invoiceDate: string;
+  taxable: number;
+  tax: number;
+  amount: number;
+  lines: { id: string; productName: string; packs: number; quantity: number; quantityUnit: "M" | "PACK"; pricePerM: number }[];
 }
 
 export interface BulkReceiveResultRow {

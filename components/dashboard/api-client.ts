@@ -52,6 +52,7 @@ import type {
   PaymentDTO,
   PaymentsQuery,
   ProductDTO,
+  PurchaseDTO,
   ReportsQuery,
   ReportsResponse,
   ResetPinResponse,
@@ -293,6 +294,8 @@ export const api = {
   adjustStock: (productId: string, input: AdjustStockInput) =>
     post<ProductDTO>(`/api/products/${enc(productId)}/adjust`, input),
   bulkReceive: (input: BulkReceiveInput) => post<BulkReceiveResponse>("/api/products/bulk-receive", input),
+  purchases: () => request<PurchaseDTO[]>("/api/purchases"),
+  deletePurchase: (id: string) => request<{ ok: true }>(`/api/purchases/${enc(id)}`, { method: "DELETE" }),
   bulkUpdateRates: (input: BulkRateInput) => post<BulkRateResponse>("/api/products/bulk-rate", input),
   bulkAdjustStock: (input: BulkAdjustInput) => post<BulkAdjustResponse>("/api/products/bulk-adjust", input),
   toggleAllSchemes: (active: boolean) => post<ToggleAllSchemesResponse>("/api/products/scheme-toggle", { active }),

@@ -55,6 +55,9 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
     const everOrdered = await prisma.invoiceItem.count({ where: { productId: id } });
     if (everOrdered > 0) throw new HttpError(409, "This product has order history and can't be deleted");
 
+    const everPurchased = await prisma.purchaseLine.count({ where: { productId: id } });
+    if (everPurchased > 0) throw new HttpError(409, "This product is on a purchase bill and can't be deleted");
+
     await prisma.$transaction([
       prisma.stockMovement.deleteMany({ where: { productId: id } }),
       prisma.product.delete({ where: { id } }),
