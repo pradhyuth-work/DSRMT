@@ -9,7 +9,11 @@ export interface ParsedBillLine {
   billText: string;
   /** Exact catalogue name this line is, or null when no product clearly matches. */
   productName: string | null;
+  /** In packs. */
   quantity: number;
+  /** Set for lines read by item code: the bill's own quantity in M, and the pack size. */
+  milles?: number;
+  sticksPerPack?: number;
   /** Set when the quantity or match is a guess a person should double-check. */
   note?: string;
 }
@@ -211,6 +215,8 @@ export function parseBill(text: string, catalogue: string[], aliases: Record<str
         billText: `${alias.product} · ${code} · ${milles} M`,
         productName: resolveAlias(alias, cands),
         quantity: packs,
+        milles,
+        sticksPerPack: alias.sticksPerPack,
         note: notes.length ? notes.join(" ") : undefined,
       });
       continue;

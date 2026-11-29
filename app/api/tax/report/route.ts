@@ -2,7 +2,7 @@ import { errorResponse, HttpError, csvResponse, toCsv } from "@/lib/api";
 import { authorize } from "@/lib/auth";
 import { STYLE, buildXlsx, newSheet, setCell } from "@/lib/xlsx";
 import {
-  REPORT_TYPES, cancelledTable, einvoiceStatusTable, gstr1Tables, gstr3bTable, hsnTable, loadMonth, salesRegisterTable,
+  REPORT_TYPES, cancelledTable, einvoiceStatusTable, gstr1Tables, gstr3bTable, hsnTable, loadMonth, purchaseRegisterTable, purchaseSummaryTable, salesRegisterTable,
   type ReportType, type Table,
 } from "@/lib/tax-reports";
 
@@ -24,8 +24,9 @@ function toXlsx(tables: Table[]): ArrayBuffer {
 }
 
 /**
- * Tax reports for the CA / the portal, from invoices made in the app (MTR series).
- *   ?type=gstr1|gstr3b|sales-register|hsn|einvoice-status|cancelled  &month=YYYY-MM
+ * Tax reports for the CA / the portal, from invoices made in the app (MTR series)
+ * and, for the purchase-* types, from supplier bills entered at inwarding.
+ *   ?type=gstr1|gstr3b|sales-register|hsn|einvoice-status|cancelled|purchase-register|purchase-summary  &month=YYYY-MM
  *   &format=json  returns the tables for viewing on screen; otherwise a download
  *                 (GSTR-1 is an .xlsx workbook, everything else a CSV).
  * Admin only.
@@ -41,6 +42,10 @@ export async function GET(req: Request) {
     let tables: Table[];
     if (type === "cancelled") {
       tables = [await cancelledTable(month)];
+    } else if (type === "purchase-register") {
+      tables = [await purchaseRegisterTable(month)];
+    } else if (type === "purchase-summary") {
+      tables = [await purchaseSummaryTable(month)];
     } else {
       const { live, cancelled } = await loadMonth(month);
       tables =

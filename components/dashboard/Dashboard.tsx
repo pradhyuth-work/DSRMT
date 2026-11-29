@@ -55,7 +55,6 @@ import OutletLedgers from "./OutletLedgers";
 import PaymentsView from "./PaymentsView";
 import StaffPerformanceView from "./StaffPerformance";
 import InventoryManager from "./InventoryManager";
-import InventoryInwarding from "./InventoryInwarding";
 import OutletsInCreditView from "./OutletsInCreditView";
 import UsersManager from "./UsersManager";
 import SalesReports from "./SalesReports";
@@ -72,7 +71,6 @@ type TabId =
   | "payments"
   | "staff"
   | "inventory"
-  | "inwarding"
   | "users"
   | "reports"
   | "schemeSavings"
@@ -87,7 +85,7 @@ interface TabDef {
 }
 
 // Which tabs each role sees, in order. The server enforces the same rules on every route.
-const BILL_ICONS: Record<BillTab, LucideIcon> = { desk: ClipboardList, invoices: ReceiptText, pos: ShoppingCart, reports: BarChart3, setup: Settings };
+const BILL_ICONS: Record<BillTab, LucideIcon> = { desk: ClipboardList, invoices: ReceiptText, pos: ShoppingCart, inwarding: PackagePlus, reports: BarChart3, setup: Settings };
 
 const TABS_BY_ROLE: Record<Role, TabDef[]> = {
   admin: [
@@ -101,7 +99,6 @@ const TABS_BY_ROLE: Record<Role, TabDef[]> = {
     { id: "schemeSavings", label: "Scheme Savings", helper: "Saved without schemes", icon: BadgePercent },
     { id: "agentIssue", label: "Agent Issue", helper: "Stock & balances", icon: PackageMinus },
     { id: "inventory", label: "Stock", helper: "Stock on hand", icon: Package },
-    { id: "inwarding", label: "Inwarding", helper: "Record purchases", icon: PackagePlus },
     { id: "users", label: "Users", helper: "Accounts & roles", icon: UserCog },
   ],
   stock: [
@@ -122,7 +119,7 @@ const TABS_BY_ROLE: Record<Role, TabDef[]> = {
 // Tucked under the collapsible "Admin control" group in the sidebar instead of sitting flat
 // in the main list — the day-to-day tabs (sale/orders/ledgers/credit/payments/stock) stay up
 // top, these less-frequent admin tools collapse out of the way by default.
-const ADMIN_CONTROL_TAB_IDS = new Set<TabId>(["staff", "reports", "schemeSavings", "inwarding", "users"]);
+const ADMIN_CONTROL_TAB_IDS = new Set<TabId>(["staff", "reports", "schemeSavings", "users"]);
 
 const ROLE_LABEL: Record<Role, string> = { admin: "Admin", stock: "Stock incharge", agent: "Field agent" };
 
@@ -544,7 +541,7 @@ export default function Dashboard() {
         <nav aria-label="Billing sections" className="fixed inset-x-0 bottom-0 z-30 flex border-t border-foreground/10 bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
           {billTabsFor(user.role === "admin").map(({ id, label }) => {
             const Icon = BILL_ICONS[id];
-            const short = id === "desk" ? "To bill" : id === "pos" ? "POS" : id === "reports" ? "Reports" : id === "setup" ? "Set-up" : label;
+            const short = id === "desk" ? "To bill" : id === "pos" ? "POS" : id === "inwarding" ? "Inward" : id === "reports" ? "Reports" : id === "setup" ? "Set-up" : label;
             return (
               <button key={id} type="button" onClick={() => setBillTab(id)} aria-current={billTab === id ? "page" : undefined}
                 className={`focus-ring flex min-h-[56px] flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-semibold ${billTab === id ? "text-accent" : "text-muted-foreground"}`}>
@@ -780,7 +777,6 @@ export default function Dashboard() {
                 {tab === "inventory" && (
                   <InventoryManager products={data.products} movements={data.movements} role={user.role} onSaved={refresh} />
                 )}
-                {tab === "inwarding" && <InventoryInwarding products={data.products} movements={data.movements} onSaved={refresh} />}
                 {tab === "users" && (
                   <UsersManager
                     staff={data.staff}

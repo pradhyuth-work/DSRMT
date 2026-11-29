@@ -16,9 +16,11 @@ const REPORTS: { type: string; name: string; desc: string; download: string; vie
   { type: "hsn", name: "HSN summary", desc: "Quantity and value by HSN.", download: "Download CSV", view: true },
   { type: "einvoice-status", name: "E-invoice status", desc: "Every invoice with whether its JSON was made. IRN and ack no. fill in once the GSP is connected.", download: "Download CSV", view: true },
   { type: "cancelled", name: "Cancelled invoices", desc: "Every cancel with who, when and why, plus numbers reused.", download: "Download CSV", view: true },
+  { type: "purchase-register", name: "Purchase register", desc: "Every supplier bill line from Inwarding with the tax break-up, by bill date.", download: "Download CSV", view: true },
+  { type: "purchase-summary", name: "Purchase summary (ITC)", desc: "Purchases by HSN and rate, with total input IGST, CGST and SGST.", download: "Download CSV", view: true },
 ];
 
-const ICONS: Record<string, LucideIcon> = { gstr1: FileSpreadsheet, gstr3b: BookOpen, "sales-register": ReceiptText, hsn: Hash, "einvoice-status": FileCheck, cancelled: FileX };
+const ICONS: Record<string, LucideIcon> = { gstr1: FileSpreadsheet, gstr3b: BookOpen, "sales-register": ReceiptText, hsn: Hash, "einvoice-status": FileCheck, cancelled: FileX, "purchase-register": ReceiptText, "purchase-summary": Hash };
 
 /** Reports for the CA or the portal, for the invoices made in this app (MTR series), month by month. */
 export default function TaxReports() {
@@ -38,7 +40,7 @@ export default function TaxReports() {
       <PageHead title="Tax reports" sub="Ready for your CA or the portal. Pick the month.">
         <div className="w-full sm:w-56"><label className="label" htmlFor="tax-month">Month</label><input id="tax-month" type="month" className="input" value={month} onChange={(e) => setMonth(e.target.value)} /></div>
       </PageHead>
-      <p className="text-xs text-muted-foreground">Only invoices made in this app are included. Bills written in Target or the bill book are reported from there.</p>
+      <p className="text-xs text-muted-foreground">Sales reports include only invoices made in this app; bills written in Target or the bill book are reported from there. Purchase reports include supplier bills entered with prices under Inwarding.</p>
       {err && <Alert kind="error">{err}</Alert>}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {REPORTS.map((r, i) => (

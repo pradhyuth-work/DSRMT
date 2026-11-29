@@ -94,8 +94,11 @@ model Product {
   uqc         String   @default("NOS")
   /// How unitPrice relates to GST: MRP, INCLUSIVE or EXCLUSIVE (lib/gst.ts).
   taxMode     String   @default("MRP")
+  /// Sticks in one pack, remembered from inwarding; converts M (thousands of sticks) to packs.
+  sticksPerPack Int?
   createdAt   DateTime @default(now())
 
+  purchaseLines    PurchaseLine[]
   invoiceItems     InvoiceItem[]
   stockMovements   StockMovement[]
   agentIssueItems  AgentIssueItem[]
@@ -498,4 +501,52 @@ model EInvoice {
 model AppSetting {
   key   String @id
   value String
+}
+
+/// One supplier bill entered at inwarding; the source of the purchase GST reports.
+model Purchase {
+  id            String   @id @default(cuid())
+  supplierName  String
+  supplierGstin String
+  invoiceNo     String
+  /// Date printed on the supplier bill (India time); reports are by this month.
+  invoiceDate   DateTime
+  /// "2026-27": supplier numbering restarts each year, so a number is unique within one.
+  financialYear String
+  /// How pricePerM relates to GST: MRP, INCLUSIVE or EXCLUSIVE (lib/gst.ts).
+  priceMode     String
+  createdById   String
+  createdAt     DateTime @default(now())
+
+  lines PurchaseLine[]
+
+  @@unique([supplierGstin, invoiceNo, financialYear])
+  @@index([invoiceDate])
+}
+
+model PurchaseLine {
+  id            String @id @default(cuid())
+  purchaseId    String
+  productId     String
+  hsnCode       String
+  gstRate       Float
+  /// As entered, in quantityUnit ("M" = thousands of sticks, or "PACK").
+  quantity      Float
+  quantityUnit  String
+  sticksPerPack Int
+  /// What went into stock.
+  packs         Int
+  pricePerM     Float
+  /// MRP per pack; only for MRP-based pricing.
+  mrp           Float?
+  taxable       Float
+  taxAmt        Float
+  /// pricePerM x quantity in M (plus tax when the price is before GST).
+  amount        Float
+
+  purchase Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  product  Product  @relation(fields: [productId], references: [id])
+
+  @@index([purchaseId])
+  @@index([productId])
 }

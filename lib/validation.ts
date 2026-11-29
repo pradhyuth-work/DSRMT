@@ -268,13 +268,23 @@ const productName = z.string().trim().min(1, "Product name is required").max(120
 
 const bulkReceiveRowSchema = z.object({
   name: productName,
-  unitPrice: money.positive("Price must be greater than zero").optional(),
-  quantity: z.coerce.number().int().positive("Quantity must be at least 1"),
+  unitPrice: money.positive("Selling price must be greater than zero").optional(),
+  quantity: z.coerce.number().finite().positive("Quantity must be more than zero"),
+  unit: z.enum(["M", "PACK"]),
+  pricePerM: z.coerce.number().finite().positive("Price per M must be greater than zero"),
+  sticksPerPack: z.coerce.number().int().min(1, "Sticks per pack is required").max(1000),
+  hsnCode: z.string().trim().regex(/^\d{4,8}$/, "HSN must be 4 to 8 digits"),
+  gstRate: z.coerce.number().finite().min(0).max(100),
+  mrp: money.positive("MRP must be greater than zero").optional(),
 });
 
 export const bulkReceiveSchema = z.object({
+  supplierName: z.string().trim().min(1, "Supplier name is required").max(120),
+  supplierGstin: z.string().trim().toUpperCase().regex(/^[0-9]{2}[0-9A-Z]{13}$/, "Supplier GSTIN must be 15 characters, starting with the state code"),
+  invoiceNo: z.string().trim().toUpperCase().min(1, "Supplier invoice number is required").max(40),
+  invoiceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Invoice date is required"),
+  priceMode: z.enum(["MRP", "INCLUSIVE", "EXCLUSIVE"]),
   rows: z.array(bulkReceiveRowSchema).min(1, "Add at least one row").max(500, "At most 500 rows per upload"),
-  supplierRef,
 }) satisfies z.ZodType<BulkReceiveInput, z.ZodTypeDef, unknown>;
 
 const bulkRateRowSchema = z.object({
