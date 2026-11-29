@@ -21,7 +21,7 @@ export async function GET(req: Request) {
     const body: PurchaseDTO[] = rows.map((p) => ({
       id: p.id, supplierName: p.supplierName, supplierGstin: p.supplierGstin, invoiceNo: p.invoiceNo, invoiceDate: istDay(p.invoiceDate),
       taxable: sum(p.lines.map((l) => l.taxable)), tax: sum(p.lines.map((l) => l.taxAmt)), amount: sum(p.lines.map((l) => l.amount)),
-      lines: p.lines.map((l) => ({ id: l.id, productName: l.product.name, packs: l.packs, quantity: l.quantity, quantityUnit: l.quantityUnit as "M" | "PACK", pricePerM: l.pricePerM })),
+      lines: p.lines.map((l) => ({ id: l.id, productName: l.product.name, packs: l.packs, quantity: l.quantity, quantityUnit: l.quantityUnit as "M" | "PACK" | "PCS", price: l.price, priceUnit: l.priceUnit as "M" | "PACK" | "PCS" })),
     }));
     return NextResponse.json(body);
   } catch (err) {

@@ -13,7 +13,7 @@ const nameKey = (name: string) => name.trim().toLowerCase();
 /**
  * Inwarding one supplier bill (typed, CSV or scanned: all post the same shape here). Admin only.
  *
- * Saves the bill with its prices and tax (for the purchase GST reports) and adds the packs to stock.
+ * Saves the bill with its prices and tax (for the purchase GST reports) and adds the packs (or pieces) to stock.
  * Each row tops up the product of that name (case-insensitive) or creates it. All rows are checked
  * first; if any has a problem, nothing is written.
  */
@@ -45,9 +45,9 @@ export async function POST(req: Request) {
       const figures: PurchaseFigures[] = [];
       rows.forEach((r, i) => {
         const row = i + 1;
-        const f = purchaseLine({ mode: priceMode, quantity: r.quantity, unit: r.unit, sticksPerPack: r.sticksPerPack, pricePerM: r.pricePerM, gstRate: r.gstRate, mrp: r.mrp ?? null });
+        const f = purchaseLine({ mode: priceMode, quantity: r.quantity, unit: r.unit, sticksPerPack: r.sticksPerPack, price: r.price, priceUnit: r.priceUnit, gstRate: r.gstRate, mrp: r.mrp ?? null });
         if (!f) {
-          errors.push({ row, error: priceMode === "MRP" && !r.mrp ? "Enter the MRP per pack" : "The quantity doesn't come to a whole number of packs" });
+          errors.push({ row, error: priceMode === "MRP" && !r.mrp ? "Enter the MRP per pack" : "The quantity doesn't come to a whole number, or its unit and price unit don't match" });
         } else figures[i] = f;
         if (existingByName.has(nameKey(r.name))) return;
         if (r.unitPrice === undefined) {
@@ -66,12 +66,15 @@ export async function POST(req: Request) {
       for (const [i, r] of rows.entries()) {
         const f = figures[i];
         const existing = existingByName.get(nameKey(r.name));
+        // Piece items have no pack size to remember.
+        const sticks = r.unit === "PCS" ? undefined : r.sticksPerPack;
         const product = existing
-          ? await tx.product.update({ where: { id: existing.id }, data: { stockQty: { increment: f.packs }, sticksPerPack: r.sticksPerPack } })
+          ? await tx.product.update({ where: { id: existing.id }, data: { stockQty: { increment: f.packs }, sticksPerPack: sticks } })
           : await tx.product.create({
               data: {
                 productCode: await reserveProductCode(tx, undefined), name: r.name, unitPrice: round2(r.unitPrice!), stockQty: f.packs,
-                sticksPerPack: r.sticksPerPack, hsnCode: r.hsnCode, gstRate: r.gstRate, mrp: r.mrp ?? null,
+                sticksPerPack: sticks, hsnCode: r.hsnCode, gstRate: r.gstRate, mrp: r.mrp ?? null,
+                uqc: r.unit === "PCS" ? "PCS" : undefined,
               },
             });
         await tx.stockMovement.create({
@@ -79,7 +82,7 @@ export async function POST(req: Request) {
         });
         lines.push({
           productId: product.id, hsnCode: r.hsnCode, gstRate: r.gstRate, quantity: r.quantity, quantityUnit: r.unit,
-          sticksPerPack: r.sticksPerPack, packs: f.packs, pricePerM: r.pricePerM, mrp: priceMode === "MRP" ? r.mrp : null,
+          sticksPerPack: r.sticksPerPack, packs: f.packs, price: r.price, priceUnit: r.priceUnit, mrp: priceMode === "MRP" ? r.mrp : null,
           taxable: f.taxable, taxAmt: f.tax, amount: f.amount,
         });
         out.push({ row: i + 1, action: existing ? "RESTOCK" : "CREATE", productId: product.id, productCode: product.productCode, productName: product.name, newStockQty: product.stockQty });

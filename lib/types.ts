@@ -605,10 +605,12 @@ export interface BulkReceiveRow {
   /** Selling price; required only when a new product is created. */
   unitPrice?: number;
   quantity: number;
-  /** "M" = thousands of sticks. */
-  unit: "M" | "PACK";
-  /** Purchase price per M. */
-  pricePerM: number;
+  /** "M" = thousands of sticks; "PCS" for items bought by the piece. */
+  unit: "M" | "PACK" | "PCS";
+  /** Purchase price for one priceUnit. */
+  price: number;
+  priceUnit: "M" | "PACK" | "PCS";
+  /** 1 for piece items. */
   sticksPerPack: number;
   hsnCode: string;
   gstRate: number;
@@ -636,7 +638,7 @@ export interface PurchaseDTO {
   taxable: number;
   tax: number;
   amount: number;
-  lines: { id: string; productName: string; packs: number; quantity: number; quantityUnit: "M" | "PACK"; pricePerM: number }[];
+  lines: { id: string; productName: string; packs: number; quantity: number; quantityUnit: "M" | "PACK" | "PCS"; price: number; priceUnit: "M" | "PACK" | "PCS" }[];
 }
 
 export interface BulkReceiveResultRow {

@@ -5,6 +5,7 @@ import { ArrowDownCircle, History, PackagePlus, ReceiptText, Trash2 } from "luci
 import type { ProductDTO, PurchaseDTO, StockMovementDTO } from "@/lib/types";
 import { formatMoney } from "@/lib/money";
 import { PageHead } from "./billing-ui";
+import { UNIT_LABEL, perLabel } from "@/lib/purchase";
 import { api } from "./api-client";
 import { Alert, EmptyState, PAGE_SIZE, Pagination, formatDate, usePagination } from "./ui";
 import { DateRangeFilter, type DateRange } from "./date-range";
@@ -82,7 +83,7 @@ export default function InventoryInwarding({
 
   return (
     <div className="space-y-6">
-      <PageHead title="Inventory inwarding" sub="Enter the supplier bill with its price per M. Stock goes up and the bill joins the purchase GST reports." />
+      <PageHead title="Inventory inwarding" sub="Enter the supplier bill with its prices. Stock goes up and the bill joins the purchase GST reports." />
       {message && <Alert kind={message.kind}>{message.text}</Alert>}
 
       <div className="card p-5">
@@ -115,7 +116,7 @@ export default function InventoryInwarding({
                   </summary>
                   <ul className="mt-1 text-xs text-muted-foreground">
                     {p.lines.map((l) => (
-                      <li key={l.id}>{l.productName}: {l.quantity} {l.quantityUnit === "M" ? "M" : "packs"} @ {formatMoney(l.pricePerM)}/M = {l.packs} packs</li>
+                      <li key={l.id}>{l.productName}: {l.quantity} {UNIT_LABEL[l.quantityUnit]} @ {formatMoney(l.price)}/{perLabel(l.priceUnit)} = {l.packs} {l.quantityUnit === "PCS" ? "pcs" : "packs"}</li>
                     ))}
                   </ul>
                 </details>
