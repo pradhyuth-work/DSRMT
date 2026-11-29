@@ -4,7 +4,7 @@ import { useMemo, useRef, useState } from "react";
 import { Download, FileScan, Loader2, Plus, Trash2, Upload } from "lucide-react";
 import type { BulkReceiveRow, BulkReceiveResultRow, ProductDTO, PurchaseDTO } from "@/lib/types";
 import { formatMoney, round2 } from "@/lib/money";
-import { convertQty, purchaseLine, type QtyUnit } from "@/lib/purchase";
+import { convertQty, isPieceItem, purchaseLine, type QtyUnit } from "@/lib/purchase";
 import { BILL_ALIASES } from "@/lib/bill-aliases";
 import type { TaxMode } from "@/lib/gst";
 import { ApiRequestError, api } from "./api-client";
@@ -18,7 +18,8 @@ interface GridRow {
   unitPrice: string;
   quantity: string;
   unit: QtyUnit;
-  pricePerM: string;
+  price: string;
+  priceUnit: QtyUnit;
   sticksPerPack: string;
   hsnCode: string;
   gstRate: string;
@@ -27,11 +28,11 @@ interface GridRow {
 
 let nextKey = 1;
 const emptyRow = (patch: Partial<GridRow> = {}): GridRow => ({
-  key: nextKey++, name: "", unitPrice: "", quantity: "", unit: "M", pricePerM: "", sticksPerPack: "", hsnCode: "", gstRate: "", mrp: "", ...patch,
+  key: nextKey++, name: "", unitPrice: "", quantity: "", unit: "M", price: "", priceUnit: "M", sticksPerPack: "", hsnCode: "", gstRate: "", mrp: "", ...patch,
 });
 
-const CSV_HEADER = "name,quantity,unit,pricePerM,sticksPerPack,hsnCode,gstRate,mrp,unitPrice";
-const TEMPLATE = `${CSV_HEADER}\nExisting Product Name,1.5,M,5000,10,24022090,40,,\nNew Product Name,100,PACKS,4200,20,24022090,40,,199.00\n`;
+const CSV_HEADER = "name,quantity,unit,price,priceUnit,sticksPerPack,hsnCode,gstRate,mrp,unitPrice";
+const TEMPLATE = `${CSV_HEADER}\nExisting Product Name,1.5,M,5000,M,10,24022090,40,,\nNew Product Name,100,PACKS,84,PACK,20,24022090,40,,199.00\n`;
 
 const PRICE_MODES: { value: TaxMode; label: string }[] = [
   { value: "EXCLUSIVE", label: "Before GST (GST added on top)" },
@@ -80,7 +81,8 @@ function rowsFromCsv(text: string): GridRow[] {
     // Without a header row the columns are taken in the template's order.
     const get = (col: string) => r[hasHeader ? header.indexOf(col.toLowerCase()) : names.indexOf(col.toLowerCase())]?.trim() ?? "";
     return emptyRow({
-      name: get("name"), quantity: get("quantity"), unit: /^p/i.test(get("unit")) ? "PACK" : "M", pricePerM: get("pricePerM"),
+      name: get("name"), quantity: get("quantity"), unit: /^pa/i.test(get("unit")) ? "PACK" : "M", price: get("price"),
+      priceUnit: /^pa/i.test(get("priceUnit")) ? "PACK" : "M",
       sticksPerPack: get("sticksPerPack"), hsnCode: get("hsnCode"), gstRate: get("gstRate"), mrp: get("mrp"), unitPrice: get("unitPrice"),
     });
   });
@@ -197,7 +199,7 @@ export default function BulkReceiveModal({
       setRows(filled);
       if (result.invoiceNumber) setInvoiceNo(result.invoiceNumber);
       if (result.invoiceDate) setInvoiceDate(result.invoiceDate.split("-").reverse().join("-"));
-      notes.push("Scanned text can have mistakes — compare every product and quantity with the bill. Prices are not read: type the price per M on each row.");
+      notes.push("Scanned text can have mistakes — compare every product and quantity with the bill. Prices are not read: type the price on each row.");
       setScanNotes(notes);
       setSummary(null);
       setRowErrors(new Map());
@@ -230,15 +232,20 @@ export default function BulkReceiveModal({
     const rate = r.gstRate || String(p?.gstRate ?? 40);
     const mrp = r.mrp || String(p?.mrp ?? "");
     const quantity = Number(r.quantity);
-    const packs = quantity > 0 && Number(sticks) >= 1 ? convertQty(quantity, r.unit, Number(sticks)).packs : null;
+    // Piece items (Imli, Lemon) are always in pcs; everything else in M or packs.
+    const piece = isPieceItem(r.name);
+    const unit: QtyUnit = piece ? "PCS" : r.unit;
+    const priceUnit: QtyUnit = piece ? "PCS" : r.priceUnit;
+    const stickCount = piece ? 1 : Number(sticks);
+    const packs = quantity > 0 && stickCount >= 1 ? convertQty(quantity, unit, stickCount).packs : null;
     const figures = purchaseLine({
-      mode: priceMode, quantity, unit: r.unit, sticksPerPack: Number(sticks), pricePerM: Number(r.pricePerM), gstRate: Number(rate), mrp: Number(mrp) || null,
+      mode: priceMode, quantity, unit, sticksPerPack: stickCount, price: Number(r.price), priceUnit, gstRate: Number(rate), mrp: Number(mrp) || null,
     });
-    return { sticks, hsn, rate, mrp, packs, figures };
+    return { piece, unit, priceUnit, stickCount, sticks, hsn, rate, mrp, packs, figures };
   }
 
   const isNewRow = (r: GridRow) => newProductKeys.has(r.key);
-  const filledRows = rows.filter((r) => r.name.trim() || r.quantity.trim() || r.pricePerM.trim());
+  const filledRows = rows.filter((r) => r.name.trim() || r.quantity.trim() || r.price.trim());
   const resolved = filledRows.map((r) => resolve(r));
   const ready =
     filledRows.length > 0 &&
@@ -257,9 +264,10 @@ export default function BulkReceiveModal({
         name: r.name.trim(),
         unitPrice: isNewRow(r) ? Number(r.unitPrice) : undefined,
         quantity: Number(r.quantity),
-        unit: r.unit,
-        pricePerM: Number(r.pricePerM),
-        sticksPerPack: Number(resolved[i].sticks),
+        unit: resolved[i].unit,
+        price: Number(r.price),
+        priceUnit: resolved[i].priceUnit,
+        sticksPerPack: resolved[i].stickCount,
         hsnCode: resolved[i].hsn.trim(),
         gstRate: Number(resolved[i].rate),
         mrp: priceMode === "MRP" ? Number(resolved[i].mrp) : undefined,
@@ -343,7 +351,7 @@ export default function BulkReceiveModal({
         <textarea
           id="paste-rows"
           className="input h-20 font-mono text-xs"
-          placeholder={`${CSV_HEADER}\nExisting Product Name,1.5,M,5000`}
+          placeholder={`${CSV_HEADER}\nExisting Product Name,1.5,M,5000,M`}
           value={pasteText}
           onChange={(e) => setPasteText(e.target.value)}
           onBlur={() => pasteText.trim() && loadRows(pasteText)}
@@ -368,7 +376,7 @@ export default function BulkReceiveModal({
           <input id="sup-date" type="date" className="input" max={today()} value={invoiceDate} onChange={(e) => setInvoiceDate(e.target.value)} />
         </div>
         <div className="sm:col-span-2">
-          <label className="label" htmlFor="price-mode">Price per M on this bill</label>
+          <label className="label" htmlFor="price-mode">Prices on this bill</label>
           <select id="price-mode" className="input" value={priceMode} onChange={(e) => setPriceMode(e.target.value as TaxMode)}>
             {PRICE_MODES.map((m) => (
               <option key={m.value} value={m.value}>{m.label}</option>
@@ -379,7 +387,7 @@ export default function BulkReceiveModal({
       {duplicate && <Alert kind="warning">Bill {duplicate.invoiceNo} from this supplier is already inwarded.</Alert>}
 
       <p className="text-xs text-muted-foreground">
-        <b>Price is always per M</b> (1,000 sticks). Choose whether each quantity is in <b>M</b> or <b>packs</b>.
+        For each row choose whether the quantity and the price are in <b>M</b> (1,000 sticks) or <b>packs</b>. Imli and Lemon are in <b>pcs</b>.
         Choose <b>+ New product…</b> only for a product that isn't in Inventory yet — then a selling price is required.
       </p>
 
@@ -432,30 +440,42 @@ export default function BulkReceiveModal({
                   <Trash2 className="h-4 w-4" />
                 </button>
               </div>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-                <div className="min-w-0">
-                  <span className="label">Quantity</span>
-                  <div className="flex gap-1">
-                    <input className="input min-w-0 flex-1 py-1" inputMode="decimal" aria-label="Quantity" value={r.quantity} onChange={(e) => update(r.key, { quantity: e.target.value })} />
-                    <select className="input !w-auto shrink-0 py-1" aria-label="Quantity unit" value={r.unit} onChange={(e) => update(r.key, { unit: e.target.value as QtyUnit })}>
-                      <option value="M">M</option>
-                      <option value="PACK">Packs</option>
-                    </select>
+              {/* Quantity and price share one line, each with its unit in a fixed-width column; the rest sit below. */}
+              <div className="grid gap-2 sm:grid-cols-2">
+                {(
+                  [
+                    { label: "Quantity", key: "quantity", unitKey: "unit", unit: x.unit, options: [["M", "M"], ["PACK", "Packs"]] },
+                    { label: "Price", key: "price", unitKey: "priceUnit", unit: x.priceUnit, options: [["M", "Per M"], ["PACK", "Per pack"]] },
+                  ] as const
+                ).map((c) => (
+                  <div key={c.key} className="min-w-0">
+                    <span className="label">{c.label}</span>
+                    <div className="grid grid-cols-[minmax(0,1fr)_8.5rem] gap-2">
+                      <input className="input min-w-0 py-1" inputMode="decimal" aria-label={c.label} value={r[c.key]} onChange={(e) => update(r.key, { [c.key]: e.target.value })} />
+                      <select className="input min-w-0 py-1" aria-label={`${c.label} unit`} value={c.unit} disabled={x.piece} onChange={(e) => update(r.key, { [c.unitKey]: e.target.value as QtyUnit })}>
+                        {x.piece ? (
+                          <option value="PCS">{c.key === "price" ? "Per pc" : "Pcs"}</option>
+                        ) : (
+                          c.options.map(([value, text]) => <option key={value} value={value}>{text}</option>)
+                        )}
+                      </select>
+                    </div>
                   </div>
-                </div>
-                {field("Price per M", r.pricePerM, "pricePerM")}
-                {field("Sticks per pack", x.sticks, "sticksPerPack", "numeric")}
+                ))}
+              </div>
+              <div className="grid grid-cols-2 items-end gap-2 sm:grid-cols-3">
+                {!x.piece && field("Sticks per pack", x.sticks, "sticksPerPack", "numeric")}
                 {field("HSN", x.hsn, "hsnCode", "numeric")}
                 {field("GST %", x.rate, "gstRate")}
-                {priceMode === "MRP" && field("MRP per pack", x.mrp, "mrp")}
+                {priceMode === "MRP" && field(x.piece ? "MRP per pc" : "MRP per pack", x.mrp, "mrp")}
                 {isNewRow(r) && field("Selling price", r.unitPrice, "unitPrice")}
               </div>
               <p className="text-xs text-muted-foreground">
                 {x.figures
-                  ? `${x.figures.packs} packs · Taxable ${formatMoney(x.figures.taxable)} · GST ${formatMoney(x.figures.tax)} · Amount ${formatMoney(x.figures.amount)}`
-                  : r.quantity && Number(x.sticks) >= 1 && x.packs === null
-                    ? "This quantity isn't a whole number of packs."
-                    : "Fill in quantity, price per M and sticks per pack to see the figures."}
+                  ? `${x.figures.packs} ${x.piece ? "pcs" : "packs"} · Taxable ${formatMoney(x.figures.taxable)} · GST ${formatMoney(x.figures.tax)} · Amount ${formatMoney(x.figures.amount)}`
+                  : r.quantity && x.stickCount >= 1 && x.packs === null
+                    ? `This quantity isn't a whole number of ${x.piece ? "pieces" : "packs"}.`
+                    : x.piece ? "Fill in quantity and price to see the figures." : "Fill in quantity, price and sticks per pack to see the figures."}
               </p>
               {rowErrors.has(r.key) && <p className="text-xs text-danger-foreground">{rowErrors.get(r.key)}</p>}
             </div>

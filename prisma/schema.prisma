@@ -513,7 +513,7 @@ model Purchase {
   invoiceDate   DateTime
   /// "2026-27": supplier numbering restarts each year, so a number is unique within one.
   financialYear String
-  /// How pricePerM relates to GST: MRP, INCLUSIVE or EXCLUSIVE (lib/gst.ts).
+  /// How the line prices relate to GST: MRP, INCLUSIVE or EXCLUSIVE (lib/gst.ts).
   priceMode     String
   createdById   String
   createdAt     DateTime @default(now())
@@ -530,18 +530,20 @@ model PurchaseLine {
   productId     String
   hsnCode       String
   gstRate       Float
-  /// As entered, in quantityUnit ("M" = thousands of sticks, or "PACK").
+  /// As entered, in quantityUnit ("M" = thousands of sticks, "PACK", or "PCS" for piece items).
   quantity      Float
   quantityUnit  String
   sticksPerPack Int
-  /// What went into stock.
+  /// What went into stock (packs, or pieces for PCS lines).
   packs         Int
-  pricePerM     Float
-  /// MRP per pack; only for MRP-based pricing.
+  /// Price for one priceUnit. (The column keeps its first name.)
+  price         Float   @map("pricePerM")
+  priceUnit     String  @default("M")
+  /// MRP per pack (per piece for PCS); only for MRP-based pricing.
   mrp           Float?
   taxable       Float
   taxAmt        Float
-  /// pricePerM x quantity in M (plus tax when the price is before GST).
+  /// price x quantity in priceUnit (plus tax when the price is before GST).
   amount        Float
 
   purchase Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)

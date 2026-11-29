@@ -4,6 +4,7 @@ import { HttpError } from "@/lib/api";
 import { round2 } from "@/lib/money";
 import { computeLine, splitTax, HOME_STATE, type TaxMode } from "@/lib/gst";
 import { irpDocNumber } from "@/lib/invoice-series";
+import { perLabel, type QtyUnit } from "@/lib/purchase";
 
 export const REPORT_TYPES = ["gstr1", "gstr3b", "sales-register", "hsn", "einvoice-status", "cancelled", "purchase-register", "purchase-summary"] as const;
 export type ReportType = (typeof REPORT_TYPES)[number];
@@ -199,7 +200,8 @@ async function purchaseLines(month: string) {
     orderBy: [{ invoiceDate: "asc" }, { createdAt: "asc" }],
   });
   return bills.flatMap((bill) =>
-    bill.lines.map((l) => ({ ...l, bill, milles: Math.round(l.packs * l.sticksPerPack) / 1000, ...splitTax(l.taxAmt, bill.supplierGstin.slice(0, 2)) })),
+    bill.lines.map((l) => ({ ...l, bill, pcs: l.quantityUnit === "PCS" ? l.packs : 0, cigPacks: l.quantityUnit === "PCS" ? 0 : l.packs,
+      milles: l.quantityUnit === "PCS" ? 0 : Math.round(l.packs * l.sticksPerPack) / 1000, ...splitTax(l.taxAmt, bill.supplierGstin.slice(0, 2)) })),
   );
 }
 
@@ -207,8 +209,8 @@ export async function purchaseRegisterTable(month: string): Promise<Table> {
   const lines = await purchaseLines(month);
   return {
     name: "Purchase register",
-    header: ["Invoice date", "Supplier invoice no", "Supplier", "Supplier GSTIN", "Price option", "HSN", "Item", "Qty (M)", "Packs", "Price per M", "MRP per pack", "Rate %", "Taxable", "CGST", "SGST", "IGST", "Total tax", "Amount"],
-    rows: lines.map((l): Row => [istDisplay(l.bill.invoiceDate), l.bill.invoiceNo, l.bill.supplierName, l.bill.supplierGstin, l.bill.priceMode, l.hsnCode, l.product.name, l.milles, l.packs, l.pricePerM, l.mrp, l.gstRate, l.taxable, l.cgst, l.sgst, l.igst, l.taxAmt, l.amount]),
+    header: ["Invoice date", "Supplier invoice no", "Supplier", "Supplier GSTIN", "Price option", "HSN", "Item", "Qty (M)", "Packs", "Pcs", "Price", "Price per", "MRP per pack / pc", "Rate %", "Taxable", "CGST", "SGST", "IGST", "Total tax", "Amount"],
+    rows: lines.map((l): Row => [istDisplay(l.bill.invoiceDate), l.bill.invoiceNo, l.bill.supplierName, l.bill.supplierGstin, l.bill.priceMode, l.hsnCode, l.product.name, l.milles, l.cigPacks, l.pcs, l.price, perLabel(l.priceUnit as QtyUnit), l.mrp, l.gstRate, l.taxable, l.cgst, l.sgst, l.igst, l.taxAmt, l.amount]),
   };
 }
 
@@ -216,10 +218,10 @@ export async function purchaseRegisterTable(month: string): Promise<Table> {
 export async function purchaseSummaryTable(month: string): Promise<Table> {
   const lines = await purchaseLines(month);
   const row = (hsn: string, rate: number | null, ls: typeof lines): Row => [
-    hsn, rate, sum(ls.map((l) => l.milles)), sum(ls.map((l) => l.packs)), sum(ls.map((l) => l.taxable)),
+    hsn, rate, sum(ls.map((l) => l.milles)), sum(ls.map((l) => l.cigPacks)), sum(ls.map((l) => l.pcs)), sum(ls.map((l) => l.taxable)),
     sum(ls.map((l) => l.igst)), sum(ls.map((l) => l.cgst)), sum(ls.map((l) => l.sgst)), sum(ls.map((l) => l.amount)),
   ];
   const rows = [...group(lines, (l) => `${l.hsnCode}|${l.gstRate}`).values()].map((ls) => row(ls[0].hsnCode, ls[0].gstRate, ls));
   if (rows.length) rows.push(row("TOTAL", null, lines));
-  return { name: "Purchase summary", header: ["HSN", "Rate %", "Qty (M)", "Packs", "Taxable", "IGST", "CGST", "SGST", "Amount"], rows };
+  return { name: "Purchase summary", header: ["HSN", "Rate %", "Qty (M)", "Packs", "Pcs", "Taxable", "IGST", "CGST", "SGST", "Amount"], rows };
 }
