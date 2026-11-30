@@ -38,8 +38,8 @@ export interface MtDsrResult {
 }
 
 /**
- * App product name -> column on the FA-Outlet Wise Sale sheet. These are the 26 products the
- * workbook has always tracked; the WD DSR sheet uses the same columns (see wdColumnFor).
+ * App product name -> column on the FA-Outlet Wise Sale sheet. The WD DSR sheet
+ * uses the same columns (see wdColumnFor).
  * Names are matched ignoring case and spacing.
  */
 const PRODUCT_COLUMN: Record<string, string> = {
@@ -69,6 +69,10 @@ const PRODUCT_COLUMN: Record<string, string> = {
   "Stellar Shift Duos 20s": "J",
   "Stellar Shift Pro 16s": "E",
   "Vista Forest 20s": "AF",
+  "FS Clove Crush 69mm 10s": "M",
+  "FS Special 10s": "P", // "FS spcl" column
+  "Stellar Define Pro 16s": "H",
+  "Vista Double Fusion": "AO",
 };
 
 const normName = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
