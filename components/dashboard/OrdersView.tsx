@@ -1,13 +1,15 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
-import { AlertTriangle, Ban, ClipboardList, Download, FileCheck, Loader2, Minus, Pencil, Plus, Search, Trash2, Truck } from "lucide-react";
+import { AlertTriangle, Ban, ClipboardList, Download, FileCheck, Loader2, Minus, Pencil, Plus, Search, Trash2, Truck, X } from "lucide-react";
 import type { AuthUser, FulfilmentStatus, OrderDTO, OutletDTO } from "@/lib/types";
 import { formatMoney, round2, splitOrderGst } from "@/lib/money";
 import { lineAmount } from "@/lib/gst";
 import { api } from "./api-client";
 import { Alert, EmptyState, FulfilmentBadge, Modal, PAGE_SIZE, Pagination, StatusBadge, formatDate, usePagination } from "./ui";
 import { Combobox } from "./Combobox";
+import { RangePicker } from "./RangePicker";
+import type { DateRange } from "./date-range";
 import type { DashboardData } from "./Dashboard";
 
 type Filter = FulfilmentStatus | "ALL";
@@ -35,12 +37,13 @@ export default function OrdersView({
   /** Switches the app to Billing mode on this order. */
   onOpenBilling?: (orderId: string) => void;
 }) {
-  // Stock incharge works the pending queue; everyone else starts with the full list.
-  const [filter, setFilter] = useState<Filter>(user.role === "stock" ? "PENDING" : "ALL");
+  // Everyone lands on the pending queue — the list that actually needs action today.
+  const [filter, setFilter] = useState<Filter>("PENDING");
   // Only meaningful for admin/stock, who see every agent's orders — agents only ever see
   // their own regardless, so the filter is never shown to them.
   const [agentFilter, setAgentFilter] = useState("");
   const [billSearch, setBillSearch] = useState("");
+  const [dateRange, setDateRange] = useState<DateRange>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [editing, setEditing] = useState<OrderDTO | null>(null);
@@ -65,6 +68,10 @@ export default function OrdersView({
     (o: OrderDTO) => !agentFilter || outletById.get(o.outletId)?.agentId === agentFilter,
     [agentFilter, outletById],
   );
+  const byDate = useCallback(
+    (o: OrderDTO) => (!dateRange.from || o.createdAt >= dateRange.from) && (!dateRange.to || o.createdAt <= dateRange.to),
+    [dateRange],
+  );
 
   const billQuery = billSearch.trim().toLowerCase();
 
@@ -72,21 +79,21 @@ export default function OrdersView({
     // A bill-number search looks across every status — bill numbers only exist on
     // billed+ orders, so honouring the status tab too would hide results on Pending/All.
     if (billQuery) {
-      return data.orders.filter((o) => o.invoiceNumber?.toLowerCase().includes(billQuery)).filter(byAgent);
+      return data.orders.filter((o) => o.invoiceNumber?.toLowerCase().includes(billQuery)).filter(byAgent).filter(byDate);
     }
-    const list = (filter === "ALL" ? data.orders : data.orders.filter((o) => o.fulfilmentStatus === filter)).filter(byAgent);
+    const list = (filter === "ALL" ? data.orders : data.orders.filter((o) => o.fulfilmentStatus === filter)).filter(byAgent).filter(byDate);
     // Oldest first for the pending/billed queues so the longest-waiting order is on top.
     return filter === "PENDING" || filter === "BILLED" ? [...list].sort((a, b) => a.createdAt.localeCompare(b.createdAt)) : list;
-  }, [data.orders, filter, byAgent, billQuery]);
+  }, [data.orders, filter, byAgent, byDate, billQuery]);
 
   const counts = useMemo(() => {
     const c: Record<Filter, number> = { ALL: 0, PENDING: 0, BILLED: 0, DISPATCHED: 0, CANCELLED: 0 };
-    for (const o of data.orders.filter(byAgent)) {
+    for (const o of data.orders.filter(byAgent).filter(byDate)) {
       c.ALL++;
       c[o.fulfilmentStatus]++;
     }
     return c;
-  }, [data.orders, byAgent]);
+  }, [data.orders, byAgent, byDate]);
 
   // Billing and dispatch are done by the same office/warehouse staff, in that order.
   const canBill = user.role === "admin" || user.role === "stock";
@@ -234,6 +241,25 @@ export default function OrdersView({
               value={billSearch}
               onChange={(e) => setBillSearch(e.target.value)}
             />
+          </div>
+          <div className="flex items-center gap-1">
+            <RangePicker
+              className="w-44"
+              from={dateRange.from?.slice(0, 10) ?? ""}
+              to={dateRange.to?.slice(0, 10) ?? ""}
+              onChange={(from, to) => setDateRange({ from: `${from}T00:00:00.000Z`, to: `${to}T23:59:59.999Z` })}
+            />
+            {(dateRange.from || dateRange.to) && (
+              <button
+                type="button"
+                className="focus-ring shrink-0 rounded-lg p-1.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                onClick={() => setDateRange({})}
+                aria-label="Clear date range"
+                title="Clear date range"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
           </div>
           {user.role !== "agent" && agentOptions.length > 0 && (
             <Combobox
