@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { ArrowDownCircle, History, PackagePlus, ReceiptText, Trash2 } from "lucide-react";
-import type { ProductDTO, PurchaseDTO, StockMovementDTO } from "@/lib/types";
+import type { ProductDTO, PurchaseDTO, StockMovementDTO, SupplierDTO } from "@/lib/types";
 import { formatMoney } from "@/lib/money";
 import { PageHead } from "./billing-ui";
 import { UNIT_LABEL, perLabel } from "@/lib/purchase";
@@ -65,9 +65,23 @@ export default function InventoryInwarding({
   }, [loadPurchases]);
   const bills = usePagination(purchases);
 
+  // The supplier master, built from past bills — refreshed after a submit too, so a
+  // brand-new supplier just entered shows up as a real pick, not stuck as "+ New supplier…".
+  const [suppliers, setSuppliers] = useState<SupplierDTO[]>([]);
+  const loadSuppliers = useCallback(async () => {
+    try {
+      setSuppliers(await api.suppliers());
+    } catch (err) {
+      setMessage({ kind: "error", text: err instanceof Error ? err.message : "Failed to load suppliers" });
+    }
+  }, []);
+  useEffect(() => {
+    void loadSuppliers();
+  }, [loadSuppliers]);
+
   async function done(text: string) {
     setMessage({ kind: "success", text });
-    await Promise.all([onSaved(), loadPurchases()]);
+    await Promise.all([onSaved(), loadPurchases(), loadSuppliers()]);
   }
 
   async function remove(p: PurchaseDTO) {
@@ -94,7 +108,7 @@ export default function InventoryInwarding({
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">All figures are saved as entered, so check the totals against the paper bill.</p>
         </div>
-        <BulkReceiveModal products={products} onDone={done} purchases={purchases} />
+        <BulkReceiveModal products={products} onDone={done} purchases={purchases} suppliers={suppliers} />
       </div>
 
       <div className="card">

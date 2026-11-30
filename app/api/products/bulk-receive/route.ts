@@ -91,6 +91,11 @@ export async function POST(req: Request) {
       await tx.purchase.create({
         data: { supplierName, supplierGstin, invoiceNo, invoiceDate: date, financialYear: fy, priceMode, createdById: user.id, lines: { create: lines } },
       });
+      // Builds the supplier master from actual usage — update() here (not upsert, which
+      // would always write) keeps a no-op write off the common "picked an existing
+      // supplier unchanged" path; a brand-new GSTIN falls through to create().
+      const updated = await tx.supplier.updateMany({ where: { gstin: supplierGstin }, data: { name: supplierName } });
+      if (updated.count === 0) await tx.supplier.create({ data: { name: supplierName, gstin: supplierGstin } });
       return out;
     }, { timeout: 60_000, maxWait: 10_000 });
 

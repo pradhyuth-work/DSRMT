@@ -503,6 +503,17 @@ model AppSetting {
   value String
 }
 
+/// A supplier master, built up automatically as bills are inwarded (see POST
+/// /api/products/bulk-receive, which upserts one by gstin on every submit) — not managed
+/// through its own admin screen. Purchase keeps its own supplierName/supplierGstin snapshot
+/// regardless, so editing a supplier here later never rewrites past bills.
+model Supplier {
+  id        String   @id @default(cuid())
+  name      String
+  gstin     String   @unique
+  createdAt DateTime @default(now())
+}
+
 /// One supplier bill entered at inwarding; the source of the purchase GST reports.
 model Purchase {
   id            String   @id @default(cuid())

@@ -629,6 +629,13 @@ export interface BulkReceiveInput {
   rows: BulkReceiveRow[];
 }
 
+/** The supplier master (see Prisma Supplier model) — built up automatically from inwarded bills. */
+export interface SupplierDTO {
+  id: string;
+  name: string;
+  gstin: string;
+}
+
 export interface PurchaseDTO {
   id: string;
   supplierName: string;

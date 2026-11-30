@@ -1,14 +1,15 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import { Download, FileScan, Loader2, Plus, Trash2, Upload } from "lucide-react";
-import type { BulkReceiveRow, BulkReceiveResultRow, ProductDTO, PurchaseDTO } from "@/lib/types";
+import { FileScan, Loader2, Plus, Trash2, Upload } from "lucide-react";
+import type { BulkReceiveRow, BulkReceiveResultRow, ProductDTO, PurchaseDTO, SupplierDTO } from "@/lib/types";
 import { formatMoney, round2 } from "@/lib/money";
 import { convertQty, isPieceItem, purchaseLine, type QtyUnit } from "@/lib/purchase";
 import { BILL_ALIASES } from "@/lib/bill-aliases";
 import type { TaxMode } from "@/lib/gst";
 import { ApiRequestError, api } from "./api-client";
 import { Alert } from "./ui";
+import { Combobox } from "./Combobox";
 import { parseBill } from "@/lib/bill-parse";
 
 /** Blank pack size, HSN, GST rate and MRP mean "use the product's saved value". */
@@ -31,9 +32,6 @@ const emptyRow = (patch: Partial<GridRow> = {}): GridRow => ({
   key: nextKey++, name: "", unitPrice: "", quantity: "", unit: "M", price: "", priceUnit: "M", sticksPerPack: "", hsnCode: "", gstRate: "", mrp: "", ...patch,
 });
 
-const CSV_HEADER = "name,quantity,unit,price,priceUnit,sticksPerPack,hsnCode,gstRate,mrp,unitPrice";
-const TEMPLATE = `${CSV_HEADER}\nExisting Product Name,1.5,M,5000,M,10,24022090,40,,\nNew Product Name,100,PACKS,84,PACK,20,24022090,40,,199.00\n`;
-
 const PRICE_MODES: { value: TaxMode; label: string }[] = [
   { value: "EXCLUSIVE", label: "Before GST (GST added on top)" },
   { value: "INCLUSIVE", label: "Includes GST" },
@@ -45,79 +43,51 @@ const ALIAS_PACK = new Map(Object.values(BILL_ALIASES).map((a) => [a.product.tri
 
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 
-/** Minimal CSV parser: comma-separated, double-quote escaping (a "" inside a quoted field is a literal quote). */
-function parseCsv(text: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = "";
-  let inQuotes = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (inQuotes) {
-      if (c === '"') {
-        if (text[i + 1] === '"') { field += '"'; i++; } else { inQuotes = false; }
-      } else field += c;
-    } else if (c === '"') inQuotes = true;
-    else if (c === ",") { row.push(field); field = ""; }
-    else if (c === "\n" || c === "\r") {
-      if (c === "\r" && text[i + 1] === "\n") i++;
-      row.push(field); field = "";
-      if (row.some((f) => f.trim() !== "")) rows.push(row);
-      row = [];
-    } else field += c;
-  }
-  row.push(field);
-  if (row.some((f) => f.trim() !== "")) rows.push(row);
-  return rows;
-}
-
-function rowsFromCsv(text: string): GridRow[] {
-  const parsed = parseCsv(text);
-  if (parsed.length === 0) return [];
-  const header = parsed[0].map((h) => h.trim().toLowerCase());
-  const names = CSV_HEADER.toLowerCase().split(",");
-  const hasHeader = header.some((h) => names.includes(h));
-  return (hasHeader ? parsed.slice(1) : parsed).map((r) => {
-    // Without a header row the columns are taken in the template's order.
-    const get = (col: string) => r[hasHeader ? header.indexOf(col.toLowerCase()) : names.indexOf(col.toLowerCase())]?.trim() ?? "";
-    return emptyRow({
-      name: get("name"), quantity: get("quantity"), unit: /^pa/i.test(get("unit")) ? "PACK" : "M", price: get("price"),
-      priceUnit: /^pa/i.test(get("priceUnit")) ? "PACK" : "M",
-      sticksPerPack: get("sticksPerPack"), hsnCode: get("hsnCode"), gstRate: get("gstRate"), mrp: get("mrp"), unitPrice: get("unitPrice"),
-    });
-  });
-}
-
 /** Sentinel <select> value meaning "type a brand-new product name instead of picking one". */
 const NEW_PRODUCT = "__new__";
+/** Sentinel supplier-picker value meaning "type a brand-new supplier instead of picking one". */
+const NEW_SUPPLIER = "__new__";
 
 export default function BulkReceiveModal({
   products,
   onDone,
   purchases = [],
+  suppliers = [],
 }: {
   products: ProductDTO[];
   onDone: (message: string) => Promise<void>;
-  /** Bills already entered: pre-fills the supplier and warns when a bill number repeats. */
+  /** Bills already entered: warns when a bill number repeats. */
   purchases?: PurchaseDTO[];
+  /** The supplier master — picked from instead of re-typing name and GSTIN every bill. */
+  suppliers?: SupplierDTO[];
 }) {
   const sortedProducts = useMemo(() => [...products].sort((a, b) => a.name.localeCompare(b.name)), [products]);
-  /** Case-insensitive lookup so CSV/pasted names still map onto the dropdown's exact product names. */
+  /** Case-insensitive lookup so a scanned name still maps onto the dropdown's exact product name. */
   const productByName = useMemo(() => new Map(products.map((p) => [p.name.trim().toLowerCase(), p])), [products]);
+  const sortedSuppliers = useMemo(() => [...suppliers].sort((a, b) => a.name.localeCompare(b.name)), [suppliers]);
+  const supplierById = useMemo(() => new Map(suppliers.map((s) => [s.id, s])), [suppliers]);
   const [newProductKeys, setNewProductKeys] = useState<Set<number>>(new Set());
   const [rows, setRows] = useState<GridRow[]>([emptyRow()]);
-  /** null = not typed yet, so the last bill's supplier is shown. */
-  const [typedSupplier, setTypedSupplier] = useState<{ name: string; gstin: string } | null>(null);
-  const supplier = typedSupplier ?? { name: purchases[0]?.supplierName ?? "", gstin: purchases[0]?.supplierGstin ?? "" };
+  // "" = nothing picked yet (defaults, once suppliers/purchases load, to whichever supplier
+  // the last bill used); NEW_SUPPLIER reveals the name/GSTIN inputs below for a fresh one.
+  const [supplierSel, setSupplierSel] = useState("");
+  const [newSupplierName, setNewSupplierName] = useState("");
+  const [newSupplierGstin, setNewSupplierGstin] = useState("");
+  if (!supplierSel && suppliers.length > 0 && purchases.length > 0) {
+    const lastUsed = suppliers.find((s) => s.gstin === purchases[0].supplierGstin);
+    if (lastUsed) setSupplierSel(lastUsed.id);
+  }
+  const supplier =
+    supplierSel === NEW_SUPPLIER
+      ? { name: newSupplierName, gstin: newSupplierGstin }
+      : supplierById.get(supplierSel) ?? { name: "", gstin: "" };
   const [invoiceNo, setInvoiceNo] = useState("");
   const [invoiceDate, setInvoiceDate] = useState("");
   const [priceMode, setPriceMode] = useState<TaxMode>("EXCLUSIVE");
-  const [pasteText, setPasteText] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [rowErrors, setRowErrors] = useState<Map<number, string>>(new Map());
   const [summary, setSummary] = useState<BulkReceiveResultRow[] | null>(null);
-  const fileInput = useRef<HTMLInputElement>(null);
   const billInput = useRef<HTMLInputElement>(null);
   const [scanning, setScanning] = useState(false);
   const [scanStatus, setScanStatus] = useState("");
@@ -127,31 +97,6 @@ export default function BulkReceiveModal({
   const duplicate = typedNo
     ? purchases.find((p) => p.invoiceNo === typedNo && p.supplierGstin === supplier.gstin.trim().toUpperCase())
     : undefined;
-
-  function loadRows(text: string) {
-    const parsed = rowsFromCsv(text);
-    if (parsed.length > 0) {
-      // Snap names that match an existing product onto its exact name; anything else becomes a "new product" row.
-      const newKeys = new Set<number>();
-      const snapped = parsed.map((r) => {
-        const match = productByName.get(r.name.trim().toLowerCase());
-        if (match) return { ...r, name: match.name };
-        if (r.name.trim()) newKeys.add(r.key);
-        return r;
-      });
-      setNewProductKeys(newKeys);
-      setRows(snapped);
-      setSummary(null);
-      setError(null);
-      setRowErrors(new Map());
-    }
-  }
-
-  function handleFile(file: File) {
-    const reader = new FileReader();
-    reader.onload = () => loadRows(String(reader.result ?? ""));
-    reader.readAsText(file);
-  }
 
   /** Reads a bill on this device and fills the grid below for review. Nothing is posted until Submit. */
   async function scanBill(picked: File) {
@@ -209,16 +154,6 @@ export default function BulkReceiveModal({
       setScanning(false);
       setScanStatus("");
     }
-  }
-
-  function downloadTemplate() {
-    const blob = new Blob([TEMPLATE], { type: "text/csv" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "stock-receive-template.csv";
-    a.click();
-    URL.revokeObjectURL(url);
   }
 
   const update = (key: number, patch: Partial<GridRow>) =>
@@ -280,7 +215,6 @@ export default function BulkReceiveModal({
       setNewProductKeys(new Set());
       setInvoiceNo("");
       setInvoiceDate("");
-      setPasteText("");
       setScanNotes([]);
       setSummary(results);
       await onDone(
@@ -316,23 +250,6 @@ export default function BulkReceiveModal({
             e.target.value = "";
           }}
         />
-        <button type="button" className="btn btn-secondary" onClick={() => fileInput.current?.click()}>
-          <Upload className="h-4 w-4" /> Upload CSV
-        </button>
-        <input
-          ref={fileInput}
-          type="file"
-          accept=".csv,text/csv"
-          className="hidden"
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (file) handleFile(file);
-            e.target.value = "";
-          }}
-        />
-        <button type="button" className="btn btn-secondary" onClick={downloadTemplate}>
-          <Download className="h-4 w-4" /> Download template
-        </button>
       </div>
 
       {scanNotes.length > 0 && (
@@ -346,26 +263,39 @@ export default function BulkReceiveModal({
         </Alert>
       )}
 
-      <div>
-        <label className="label" htmlFor="paste-rows">Or paste rows (CSV, or straight from Excel/Sheets)</label>
-        <textarea
-          id="paste-rows"
-          className="input h-20 font-mono text-xs"
-          placeholder={`${CSV_HEADER}\nExisting Product Name,1.5,M,5000,M`}
-          value={pasteText}
-          onChange={(e) => setPasteText(e.target.value)}
-          onBlur={() => pasteText.trim() && loadRows(pasteText)}
-        />
-      </div>
-
       <div className="grid gap-3 sm:grid-cols-2">
-        <div>
-          <label className="label" htmlFor="sup-name">Supplier name</label>
-          <input id="sup-name" className="input" maxLength={120} value={supplier.name} onChange={(e) => setTypedSupplier({ ...supplier, name: e.target.value })} />
-        </div>
-        <div>
-          <label className="label" htmlFor="sup-gstin">Supplier GSTIN</label>
-          <input id="sup-gstin" className="input uppercase" maxLength={15} value={supplier.gstin} onChange={(e) => setTypedSupplier({ ...supplier, gstin: e.target.value.toUpperCase() })} />
+        <div className="sm:col-span-2">
+          <label className="label" htmlFor="sup-picker">Supplier</label>
+          <Combobox
+            id="sup-picker"
+            value={supplierSel}
+            onChange={setSupplierSel}
+            placeholder="Select supplier…"
+            options={[
+              ...sortedSuppliers.map((s) => ({ value: s.id, label: s.name, description: s.gstin })),
+              { value: NEW_SUPPLIER, label: "+ New supplier…" },
+            ]}
+          />
+          {supplierSel === NEW_SUPPLIER && (
+            <div className="mt-2 grid gap-2 sm:grid-cols-2">
+              <input
+                className="input"
+                maxLength={120}
+                placeholder="Supplier name"
+                aria-label="New supplier name"
+                value={newSupplierName}
+                onChange={(e) => setNewSupplierName(e.target.value)}
+              />
+              <input
+                className="input uppercase"
+                maxLength={15}
+                placeholder="Supplier GSTIN"
+                aria-label="New supplier GSTIN"
+                value={newSupplierGstin}
+                onChange={(e) => setNewSupplierGstin(e.target.value.toUpperCase())}
+              />
+            </div>
+          )}
         </div>
         <div>
           <label className="label" htmlFor="sup-inv">Supplier invoice number</label>
