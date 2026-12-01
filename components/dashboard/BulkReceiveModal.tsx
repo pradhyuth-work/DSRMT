@@ -362,7 +362,7 @@ export default function BulkReceiveModal({
       </p>
 
       <div className="space-y-3">
-        {rows.map((r) => {
+        {rows.map((r, i) => {
           const x = resolve(r);
           const field = (label: string, value: string, key: keyof GridRow, mode: "decimal" | "numeric" = "decimal") => (
             <label className="min-w-0">
@@ -373,6 +373,7 @@ export default function BulkReceiveModal({
           return (
             <div key={r.key} className={`space-y-2 rounded-lg border p-3 ${rowErrors.has(r.key) ? "border-danger-foreground bg-danger" : "border-border"}`}>
               <div className="flex items-start gap-2">
+                <span className="w-6 shrink-0 pt-1.5 text-sm font-semibold tabular-nums text-muted-foreground">{i + 1}.</span>
                 <div className="min-w-0 flex-1">
                   <select
                     className="input py-1"

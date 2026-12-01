@@ -119,8 +119,9 @@ export default function InventoryInwarding({
           <EmptyState>No purchase bills with prices yet.</EmptyState>
         ) : (
           <ul className="divide-y divide-border">
-            {bills.pageItems.map((p) => (
+            {bills.pageItems.map((p, i) => (
               <li key={p.id} className="flex items-start justify-between gap-3 px-5 py-2.5 text-sm">
+                <span className="w-7 shrink-0 tabular-nums text-muted-foreground">{(bills.page - 1) * PAGE_SIZE + i + 1}.</span>
                 <details className="min-w-0 flex-1">
                   <summary className="cursor-pointer">
                     <span className="font-medium">{p.invoiceNo} · {p.supplierName}</span>
@@ -128,11 +129,11 @@ export default function InventoryInwarding({
                       {p.invoiceDate.split("-").reverse().join("-")} · Taxable {formatMoney(p.taxable)} · GST {formatMoney(p.tax)} · Total {formatMoney(p.amount)}
                     </span>
                   </summary>
-                  <ul className="mt-1 text-xs text-muted-foreground">
+                  <ol className="mt-1 list-inside list-decimal text-xs text-muted-foreground">
                     {p.lines.map((l) => (
                       <li key={l.id}>{l.productName}: {l.quantity} {UNIT_LABEL[l.quantityUnit]} = {l.packs} {l.quantityUnit === "PCS" ? "pcs" : "packs"} · {formatMoney(l.amount)} (@ {formatMoney(l.price)}/{perLabel(l.priceUnit)})</li>
                     ))}
-                  </ul>
+                  </ol>
                 </details>
                 <button type="button" className="rounded p-1.5 text-muted-foreground hover:bg-danger hover:text-danger-foreground" onClick={() => void remove(p)} aria-label={`Delete bill ${p.invoiceNo}`}>
                   <Trash2 className="h-4 w-4" />
@@ -160,9 +161,10 @@ export default function InventoryInwarding({
           <EmptyState>No inwards {range.from || range.to ? "in this range" : "yet"}.</EmptyState>
         ) : (
           <ul className="divide-y divide-border">
-            {page.pageItems.map((m) => (
+            {page.pageItems.map((m, i) => (
               <li key={m.id} className="flex items-start justify-between gap-3 px-5 py-2.5 text-sm">
                 <div className="flex min-w-0 items-start gap-2">
+                  <span className="w-7 shrink-0 tabular-nums text-muted-foreground">{(page.page - 1) * PAGE_SIZE + i + 1}.</span>
                   <ArrowDownCircle className="mt-0.5 h-4 w-4 shrink-0 text-success-foreground" />
                   <div className="min-w-0">
                     <p className="truncate font-medium">{m.productName}</p>
