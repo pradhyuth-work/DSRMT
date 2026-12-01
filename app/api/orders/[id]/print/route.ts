@@ -32,12 +32,16 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     const tline = (l: string, v: string, bold = false) => `<div style="display:flex;justify-content:space-between;padding:1px 0${bold ? ";font-weight:700" : ""}"><span>${l}</span><span>${v}</span></div>`;
     const taxLines = intra ? tline("SGST AMT", f2(half)) + tline("CGST AMT", f2(sumTax - half)) : tline("IGST AMT", f2(sumTax));
 
-    const field = (l: string, v: string) => `<div style="margin-top:3px"><div class="lbl">${l}</div><div style="font-weight:600;word-break:break-all">${esc(v)}</div></div>`;
-    const irnBlock = einv
-      ? `<div style="display:flex;gap:10px;align-items:center;padding:5px 0;border-top:1px solid #C9D3D2">
-${einv.qr ? `<img src="data:image/png;base64,${einv.qr}" alt="E-invoice QR code" style="width:30mm;height:30mm;image-rendering:pixelated;flex:0 0 auto">` : ""}
-<div style="min-width:0;font-size:8px">${einv.test ? `<div style="font-weight:700;font-size:11px;letter-spacing:.08em">TEST ONLY — NOT A VALID E-INVOICE</div>` : `<div class="lbl" style="letter-spacing:.14em">E-INVOICE</div>`}
-${field("IRN", einv.irn)}${field("ACK NO / DATE", [einv.ackNo, einv.ackDate].filter(Boolean).join("   "))}${einv.ewb ? field("E-WAY BILL NO / DATE / VALID UPTO", [einv.ewb.no, einv.ewb.date, einv.ewb.validUpto].filter(Boolean).join("   ")) : ""}</div></div>`
+    // An e-invoice puts its numbers under the invoice details and its QR code beside them, in the header.
+    const num = (l: string, v: string) => `<span style="margin-right:7px;white-space:nowrap"><span class="lbl">${l}</span> <b>${esc(v)}</b></span>`;
+    const irnLines = einv
+      ? `<div style="padding:3px 0;font-size:7px;line-height:1.4">
+<div style="word-break:break-all"><span class="lbl">IRN</span> <b>${esc(einv.irn)}</b></div>
+<div>${num("ACK NO", einv.ackNo)}${num("ACK DATE", einv.ackDate)}</div>
+${einv.ewb ? `<div style="display:flex;flex-wrap:wrap">${num("EWB NO", einv.ewb.no)}${num("DATE", einv.ewb.date)}${num("VALID UPTO", einv.ewb.validUpto)}</div>` : ""}</div>`
+      : "";
+    const qrBox = einv?.qr
+      ? `<img src="data:image/png;base64,${einv.qr}" alt="E-invoice QR code" style="width:30mm;height:30mm;image-rendering:pixelated;flex:0 0 auto;margin:3px 0">`
       : "";
     const header = `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding-bottom:9px;border-bottom:2px solid #0F2B2A">
 <div style="display:flex;gap:10px;align-items:center;min-width:0">
@@ -46,7 +50,8 @@ ${field("IRN", einv.irn)}${field("ACK NO / DATE", [einv.ackNo, einv.ackDate].fil
 <div style="font-size:8px;margin-top:4px;color:#3C4F4E">${esc(SELLER.addr1)}, ${esc(SELLER.addr2)},<br>${esc(SELLER.location)} ${SELLER.pincode}</div>
 <div style="font-size:8.5px;margin-top:3px">GSTIN: <b>${SELLER.gstin}</b></div></div></div>
 <div style="text-align:right"><div style="font-weight:700;font-size:15px;letter-spacing:.2em;color:#0F2B2A">TAX INVOICE</div>
-<div style="font-size:7.5px;letter-spacing:.12em;color:#5A6D6C;margin-top:3px">ORIGINAL FOR RECIPIENT</div></div></div>
+<div style="font-size:7.5px;letter-spacing:.12em;color:#5A6D6C;margin-top:3px">ORIGINAL FOR RECIPIENT</div>${einv?.test ? `<div style="font-weight:700;font-size:8.5px;margin-top:3px">TEST ONLY — NOT VALID</div>` : ""}</div></div>
+<div style="display:flex;gap:10px;align-items:center;border-bottom:${einv ? "1px solid #C9D3D2" : "0"}"><div style="flex:1;min-width:0">
 <div style="display:grid;grid-template-columns:repeat(3,1fr);border-bottom:1px solid #C9D3D2">
 <div style="padding:6px 8px 6px 0"><div class="lbl">INVOICE NO</div><div style="font-weight:700;font-size:13px">${esc(invoiceNumber)}</div></div>
 <div style="padding:6px 8px"><div class="lbl">INVOICE DATE</div><div style="font-weight:700;font-size:11px">${ist(when, false)}</div></div>
@@ -56,13 +61,13 @@ ${field("IRN", einv.irn)}${field("ACK NO / DATE", [einv.ackNo, einv.ackDate].fil
 <div style="padding:5px 8px"><div class="lbl">DATE &amp; TIME OF SUPPLY</div><div style="font-weight:600">${ist(when, true)}</div></div>
 <div style="padding:5px 8px"><div class="lbl">REVERSE CHARGE</div><div style="font-weight:600">No</div></div>
 <div style="padding:5px 0 5px 8px"><div class="lbl">REP</div><div style="font-weight:600">${esc(inv.staff?.name ?? "")}</div></div></div>
+${irnLines}</div>${qrBox}</div>
 <div style="display:grid;grid-template-columns:1fr 1fr;gap:18px;padding:8px 0;border-bottom:1px solid #C9D3D2">
 ${["BILLED TO", "SHIPPED TO"].map((t) => `<div><div class="lbl" style="letter-spacing:.14em;margin-bottom:2px">${t}</div><div style="font-weight:700;font-size:10.5px">${esc(t === "BILLED TO" ? o.name : ship.name)}</div><div style="font-size:8.5px">${esc(t === "BILLED TO" ? addr : ship.addr)}</div>${o.gstNumber ? `<div style="font-size:8.5px;margin-top:2px">GSTIN: <b>${esc(o.gstNumber)}</b></div>` : ""}</div>`).join("")}</div>
 <div class="row" style="margin-top:8px;padding:5px 0;border-top:1.5px solid #0F2B2A;border-bottom:1.5px solid #0F2B2A;font-weight:700;font-size:7px;letter-spacing:.06em">
 <div>#</div><div>DESCRIPTION</div><div>HSN</div><div style="text-align:right">PKNG</div><div style="text-align:right">M.R.P</div><div style="text-align:right">QTY</div><div style="text-align:right">FREE</div><div style="text-align:right">RATE</div><div style="text-align:right">GST%</div><div style="text-align:right">AMOUNT</div></div>`;
     const row = (r: (typeof rows)[number]) => `<div class="row" style="padding:4px 0;border-bottom:1px solid #E3E9E8"><div style="color:#5A6D6C">${r.n}</div><div style="font-weight:600">${esc(r.name)}</div><div>${esc(r.hsn)}</div><div style="text-align:right">${r.pk}</div><div style="text-align:right">${f2(r.mrp)}</div><div style="text-align:right">${r.qty}</div><div style="text-align:right">0</div><div style="text-align:right">${f2(r.rate)}</div><div style="text-align:right">${r.gst}</div><div style="text-align:right;font-weight:700">${f2(r.amt)}</div></div>`;
-    const footer = `${irnBlock}
-<div style="display:grid;grid-template-columns:1.25fr 1fr;gap:14px;border-top:1.5px solid #0F2B2A;padding-top:8px">
+    const footer = `<div style="display:grid;grid-template-columns:1.25fr 1fr;gap:14px;border-top:1.5px solid #0F2B2A;padding-top:8px">
 <div style="font-size:8px">
 <div style="display:grid;grid-template-columns:.7fr 1.3fr .7fr 1fr .7fr 1fr;gap:2px;font-weight:700;font-size:7px;color:#5A6D6C;padding-bottom:2px;border-bottom:1px solid #C9D3D2"><div>GST %</div><div>SALE VAL</div>${taxHead}</div>
 ${slabRows}
@@ -73,9 +78,9 @@ ${slabRows}
 <div style="border:1.5px solid #0F2B2A;padding:6px 10px;display:flex;justify-content:space-between;align-items:baseline"><span style="font-size:8px;letter-spacing:.12em;font-weight:700">NET AMT</span><span style="font-weight:700;font-size:20px">₹ ${f2(net)}</span></div>
 <div style="text-align:right;margin-top:24px"><div style="font-weight:700;font-size:8.5px">For VARASIDHI ENTERPRISES</div><div style="border-top:1px solid #8A9B9A;margin-top:18px;padding-top:2px;font-size:7px;letter-spacing:.1em;color:#5A6D6C">AUTHORISED SIGNATORY</div></div></div></div>`;
 
-    // Long bills continue on more sheets: the header repeats, and the QR and totals go on the last one.
-    const lastMax = einv ? 10 : 15;
-    const fullMax = 24;
+    // Long bills continue on more sheets: the header (with any QR code) repeats, and the totals go on the last one.
+    const lastMax = einv ? 13 : 15;
+    const fullMax = einv ? 20 : 24;
     const chunks: (typeof rows)[] = [];
     let rest = rows;
     while (rest.length > lastMax) {

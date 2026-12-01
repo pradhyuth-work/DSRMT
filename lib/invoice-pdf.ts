@@ -10,7 +10,9 @@ const M = 28;
 const R = A5.w - M; // right edge
 const ROW_H = 14;
 const ROWS_FIRST = 15; // rows that fit between the table header and the footer block
-const ROWS_WITH_IRN = 10; // rows on the last page when it also carries the QR code and IRN
+const ROWS_WITH_IRN = 14; // rows on the last page when the header also carries the QR code and IRN
+const QR = 85; // as large as the space allows: the signed code is dense
+const IRN_SHIFT = 41; // how far the e-invoice lines push the rest of the header down
 
 /** Word-wraps to the given width, at most `maxLines` lines. */
 function wrap(s: string, size: number, width: number, maxLines: number): string[] {
@@ -25,8 +27,11 @@ function wrap(s: string, size: number, width: number, maxLines: number): string[
   return out.slice(0, maxLines);
 }
 
-function header(pg: PdfPage, v: View, logo: boolean) {
-  const { inv, o, pos, stateName, addr, ship, when } = v;
+function header(pg: PdfPage, v: View, logo: boolean, hasQr: boolean) {
+  const { inv, o, pos, stateName, addr, ship, when, einv: e } = v;
+  // An e-invoice puts its QR code beside the invoice details and its numbers just under them.
+  const right0 = e ? R - QR - 6 : R; // right edge of the details
+  const d = e ? IRN_SHIFT : 0;
   if (logo) pg.image(M, 28, 40, 40);
   pg.text(M + 50, 44, "VARASIDHI ENTERPRISES", 16, { bold: true });
   pg.text(M + 50, 54, `${SELLER.addr1}, ${SELLER.addr2},`, 6.5, { gray: true });
@@ -34,47 +39,63 @@ function header(pg: PdfPage, v: View, logo: boolean) {
   pg.text(M + 50, 71, `GSTIN: ${SELLER.gstin}`, 7, { bold: true });
   pg.text(R, 40, "TAX INVOICE", 12, { bold: true, align: "right" });
   pg.text(R, 49, "ORIGINAL FOR RECIPIENT", 6, { align: "right", gray: true });
+  if (e?.test) pg.text(R, 69, "TEST ONLY - NOT A VALID E-INVOICE", 6.5, { bold: true, align: "right" });
   pg.line(M, 80, R, 80, 1.5);
 
-  pg.text(M, 89, "INVOICE NO", 5.5, { gray: true });
-  pg.text(M + 130, 89, "INVOICE DATE", 5.5, { gray: true });
-  pg.text(M + 250, 89, "PLACE OF SUPPLY", 5.5, { gray: true });
-  pg.text(M, 101, v.invoiceNumber, 11, { bold: true });
-  pg.text(M + 130, 101, ist(when, false), 10, { bold: true });
-  pg.text(M + 250, 101, `${pos}${stateName ? ` - ${stateName}` : ""}`, 8.5, { bold: true });
-  pg.line(M, 107, R, 107, 0.5, true);
+  const c1 = e ? [M, M + 95, M + 190] : [M, M + 130, M + 250];
+  ["INVOICE NO", "INVOICE DATE", "PLACE OF SUPPLY"].forEach((l, i) => pg.text(c1[i], 89, l, 5.5, { gray: true }));
+  pg.text(c1[0], 101, v.invoiceNumber, 11, { bold: true });
+  pg.text(c1[1], 101, ist(when, false), 10, { bold: true });
+  pg.text(c1[2], 101, fit(`${pos}${stateName ? ` - ${stateName}` : ""}`, 8.5, right0 - c1[2], true), 8.5, { bold: true });
+  pg.line(M, 107, right0, 107, 0.5, true);
 
-  const c2 = [M, M + 95, M + 210, M + 275];
+  const c2 = e ? [M, M + 62, M + 150, M + 207] : [M, M + 95, M + 210, M + 275];
   ["VEHICLE NO", "DATE & TIME OF SUPPLY", "REVERSE CHARGE", "REP"].forEach((l, i) => pg.text(c2[i], 115, l, 5.5, { gray: true }));
   pg.text(c2[0], 125, inv.vehicleNo ?? "", 8, { bold: true });
   pg.text(c2[1], 125, ist(when, true), 8, { bold: true });
   pg.text(c2[2], 125, "No", 8, { bold: true });
-  pg.text(c2[3], 125, fit(inv.staff?.name ?? "", 8, R - c2[3], true), 8, { bold: true });
-  pg.line(M, 131, R, 131, 0.5, true);
+  pg.text(c2[3], 125, fit(inv.staff?.name ?? "", 8, right0 - c2[3], true), 8, { bold: true });
+  pg.line(M, 131, right0, 131, 0.5, true);
+
+  if (e) {
+    if (hasQr) pg.qr(R - QR, 84, QR);
+    else ["QR code could not", "be drawn here:", "use Print."].forEach((t, i) => pg.text(R - QR, 118 + i * 8, t, 6, { gray: true }));
+    const row = (label: string, val: string, y: number) => {
+      pg.text(M, y, label, 5.5, { gray: true });
+      pg.text(M + 38, y, fit(val, 6, right0 - M - 38, true), 6, { bold: true });
+    };
+    row("IRN", e.irn, 141);
+    row("ACK NO", [e.ackNo, e.ackDate].filter(Boolean).join("   "), 150);
+    if (e.ewb) {
+      row("E-WAY BILL", [e.ewb.no, e.ewb.date].filter(Boolean).join("   "), 159);
+      if (e.ewb.validUpto) row("VALID UPTO", e.ewb.validUpto, 168);
+    }
+    pg.line(M, 172, R, 172, 0.5, true);
+  }
 
   [M, M + 185].forEach((x, i) => {
-    pg.text(x, 139, i === 0 ? "BILLED TO" : "SHIPPED TO", 5.5, { gray: true });
+    pg.text(x, 139 + d, i === 0 ? "BILLED TO" : "SHIPPED TO", 5.5, { gray: true });
     const nm = i === 0 ? o.name : ship.name;
-    pg.text(x, 149, fit(nm, 9, 170, true), 9, { bold: true });
-    wrap(i === 0 ? addr : ship.addr, 7, 170, 2).forEach((ln, k) => pg.text(x, 158 + k * 8, ln, 7));
-    if (o.gstNumber) pg.text(x, 176, `GSTIN: ${o.gstNumber}`, 7, { bold: true });
+    pg.text(x, 149 + d, fit(nm, 9, 170, true), 9, { bold: true });
+    wrap(i === 0 ? addr : ship.addr, 7, 170, 2).forEach((ln, k) => pg.text(x, 158 + d + k * 8, ln, 7));
+    if (o.gstNumber) pg.text(x, 176 + d, `GSTIN: ${o.gstNumber}`, 7, { bold: true });
   });
-  pg.line(M, 184, R, 184, 0.5, true);
+  pg.line(M, 184 + d, R, 184 + d, 0.5, true);
 
   // table header
-  pg.line(M, 192, R, 192, 1.2);
-  const y = 200;
+  pg.line(M, 192 + d, R, 192 + d, 1.2);
+  const y = 200 + d;
   pg.text(M, y, "#", 6, { bold: true });
   pg.text(M + 12, y, "DESCRIPTION", 6, { bold: true });
   pg.text(M + 132, y, "HSN", 6, { bold: true });
   const right: [string, number][] = [["PKNG", 186], ["M.R.P", 216], ["QTY", 240], ["FREE", 260], ["RATE", 294], ["GST%", 318], ["AMOUNT", R - M]];
   right.forEach(([l, x]) => pg.text(M + x, y, l, 6, { bold: true, align: "right" }));
-  pg.line(M, 205, R, 205, 1.2);
+  pg.line(M, 205 + d, R, 205 + d, 1.2);
 }
 
 function lines(pg: PdfPage, v: View, from: number, to: number) {
   v.rows.slice(from, to).forEach((r, i) => {
-    const y = 217 + i * ROW_H;
+    const y = 217 + (v.einv ? IRN_SHIFT : 0) + i * ROW_H;
     pg.text(M, y, String(r.n), 7, { gray: true });
     pg.text(M + 12, y, fit(r.name, 7.5, 114, true), 7.5, { bold: true });
     pg.text(M + 132, y, r.hsn, 7);
@@ -87,20 +108,6 @@ function lines(pg: PdfPage, v: View, from: number, to: number) {
     pg.text(R, y, f2(r.amt), 7.5, { bold: true, align: "right" });
     pg.line(M, y + 5, R, y + 5, 0.3, true);
   });
-}
-
-/** QR code, IRN and e-way bill, above the totals on the last page. */
-function irnBlock(pg: PdfPage, v: View, hasQr: boolean) {
-  const e = v.einv!;
-  const x = hasQr ? M + 92 : M;
-  // As large as the space allows: the signed code is dense.
-  if (hasQr) pg.qr(M, 363, 85);
-  if (!hasQr) pg.text(M, 441, "QR code could not be drawn here: use Print.", 5.5, { gray: true });
-  pg.text(x, 374, e.test ? "TEST ONLY - NOT A VALID E-INVOICE" : "E-INVOICE", e.test ? 9 : 6, { bold: true, gray: !e.test });
-  const field = (label: string, val: string, y: number) => { pg.text(x, y, label, 5.5, { gray: true }); pg.text(x, y + 8, fit(val, 6.5, R - x, true), 6.5, { bold: true }); };
-  field("IRN", e.irn, 384);
-  field("ACK NO / DATE", [e.ackNo, e.ackDate].filter(Boolean).join("   "), 403);
-  if (e.ewb) field("E-WAY BILL NO / DATE / VALID UPTO", [e.ewb.no, e.ewb.date, e.ewb.validUpto].filter(Boolean).join("   "), 422);
 }
 
 function footer(pg: PdfPage, v: View) {
@@ -144,7 +151,7 @@ function buildPages(v: View, hasQr: boolean): PdfPage[] {
   let from = 0;
   for (;;) {
     const pg = new PdfPage();
-    header(pg, v, true);
+    header(pg, v, true, hasQr);
     const left = total - from;
     const last = left <= lastCap;
     // An earlier page keeps at least one line back, so the last page is never empty.
@@ -157,7 +164,6 @@ function buildPages(v: View, hasQr: boolean): PdfPage[] {
   // Pages can be saved and sent one by one, so each says which it is.
   if (pages.length > 1) pages.forEach((pg, i) => pg.text(R, 58, `PAGE ${i + 1} OF ${pages.length}`, 6, { bold: true, align: "right" }));
   const end = pages[pages.length - 1];
-  if (v.einv) irnBlock(end, v, hasQr);
   footer(end, v);
   return pages;
 }
