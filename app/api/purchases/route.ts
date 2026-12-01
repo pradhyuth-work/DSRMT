@@ -22,7 +22,7 @@ export async function GET(req: Request) {
       id: p.id, supplierName: p.supplierName, supplierGstin: p.supplierGstin, invoiceNo: p.invoiceNo, invoiceDate: istDay(p.invoiceDate),
       priceMode: p.priceMode as PurchaseDTO["priceMode"],
       taxable: sum(p.lines.map((l) => l.taxable)), tax: sum(p.lines.map((l) => l.taxAmt)), amount: sum(p.lines.map((l) => l.amount)),
-      lines: p.lines.map((l) => ({ id: l.id, productName: l.product.name, packs: l.packs, quantity: l.quantity, quantityUnit: l.quantityUnit as "M" | "PACK" | "PCS", price: l.price, priceUnit: l.priceUnit as "M" | "PACK" | "PCS", sticksPerPack: l.sticksPerPack, amount: l.amount })),
+      lines: p.lines.map((l) => ({ id: l.id, productName: l.product.name, packs: l.packs, quantity: l.quantity, quantityUnit: l.quantityUnit as "M" | "PACK" | "PCS", price: l.price, priceUnit: l.priceUnit as "M" | "PACK" | "PCS", sticksPerPack: l.sticksPerPack, amount: l.amount, mrp: l.mrp })),
     }));
     return NextResponse.json(body);
   } catch (err) {

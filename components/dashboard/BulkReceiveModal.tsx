@@ -34,7 +34,11 @@ const emptyRow = (patch: Partial<GridRow> = {}): GridRow => ({
   key: nextKey++, name: "", unitPrice: "", quantity: "", unit: "M", price: null, sticksPerPack: "", hsnCode: "", gstRate: "", mrp: "", ...patch,
 });
 
-const PRICE_MODES: { value: TaxMode; label: string }[] = [
+/** EXCLUSIVE_MRP is saved as EXCLUSIVE with an MRP on each line. */
+type BillMode = TaxMode | "EXCLUSIVE_MRP";
+
+const PRICE_MODES: { value: BillMode; label: string }[] = [
+  { value: "EXCLUSIVE_MRP", label: "Before GST, GST worked on MRP (cigarette bills)" },
   { value: "EXCLUSIVE", label: "Before GST (GST added on top)" },
   { value: "INCLUSIVE", label: "Includes GST" },
   { value: "MRP", label: "Includes GST, tax worked on MRP" },
@@ -85,9 +89,12 @@ export default function BulkReceiveModal({
       : supplierById.get(supplierSel) ?? { name: "", gstin: "" };
   const [invoiceNo, setInvoiceNo] = useState("");
   const [invoiceDate, setInvoiceDate] = useState("");
-  const [pickedMode, setPriceMode] = useState<TaxMode | null>(null);
+  const [pickedMode, setPriceMode] = useState<BillMode | null>(null);
   // Until picked, follow the last bill, so its rates can prefill this one.
-  const priceMode: TaxMode = pickedMode ?? purchases[0]?.priceMode ?? "EXCLUSIVE";
+  const last = purchases[0];
+  const billMode: BillMode =
+    pickedMode ?? (!last || (last.priceMode === "EXCLUSIVE" && last.lines.some((l) => l.mrp)) ? "EXCLUSIVE_MRP" : last.priceMode);
+  const priceMode: TaxMode = billMode === "EXCLUSIVE_MRP" ? "EXCLUSIVE" : billMode;
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [rowErrors, setRowErrors] = useState<Map<number, string>>(new Map());
@@ -110,6 +117,18 @@ export default function BulkReceiveModal({
     }
     return rates;
   }, [purchases, priceMode]);
+
+  /** Each product's MRP on its latest bill, for products with none saved. */
+  const lastMrps = useMemo(() => {
+    const mrps = new Map<string, number>();
+    for (const p of purchases) {
+      for (const l of p.lines) {
+        const key = l.productName.trim().toLowerCase();
+        if (l.mrp && !mrps.has(key)) mrps.set(key, l.mrp);
+      }
+    }
+    return mrps;
+  }, [purchases]);
 
   const typedNo = invoiceNo.trim().toUpperCase();
   const duplicate = typedNo
@@ -183,7 +202,7 @@ export default function BulkReceiveModal({
     const sticks = r.sticksPerPack || String(p?.sticksPerPack ?? ALIAS_PACK.get(r.name.trim().toLowerCase()) ?? "");
     const hsn = r.hsnCode || (p?.hsnCode ?? "");
     const rate = r.gstRate || String(p?.gstRate ?? 40);
-    const mrp = r.mrp || String(p?.mrp ?? "");
+    const mrp = r.mrp || String(p?.mrp ?? lastMrps.get(r.name.trim().toLowerCase()) ?? "");
     const quantity = Number(r.quantity);
     // Piece items (Imli, Lemon) are always in pcs; everything else in M or packs.
     const piece = isPieceItem(r.name);
@@ -193,10 +212,12 @@ export default function BulkReceiveModal({
     const last = lastRates.get(r.name.trim().toLowerCase());
     const suggested = last ? totalAtRate(last.rate, quantity, unit, stickCount) : null;
     const price = r.price ?? (suggested === null ? "" : String(suggested));
-    const figures = purchaseLine({
-      mode: priceMode, quantity, unit, sticksPerPack: stickCount, total: Number(price), gstRate: Number(rate), mrp: Number(mrp) || null,
+    // Piece items are taxed on their price even on a cigarette bill.
+    const needsMrp = billMode === "MRP" || (billMode === "EXCLUSIVE_MRP" && !piece);
+    const figures = needsMrp && !(Number(mrp) > 0) ? null : purchaseLine({
+      mode: priceMode, quantity, unit, sticksPerPack: stickCount, total: Number(price), gstRate: Number(rate), mrp: needsMrp ? Number(mrp) : null,
     });
-    return { piece, unit, last, price, stickCount, sticks, hsn, rate, mrp, packs, figures };
+    return { piece, unit, needsMrp, last, price, stickCount, sticks, hsn, rate, mrp, packs, figures };
   }
 
   const isNewRow = (r: GridRow) => newProductKeys.has(r.key);
@@ -224,7 +245,7 @@ export default function BulkReceiveModal({
         sticksPerPack: resolved[i].stickCount,
         hsnCode: resolved[i].hsn.trim(),
         gstRate: Number(resolved[i].rate),
-        mrp: priceMode === "MRP" ? Number(resolved[i].mrp) : undefined,
+        mrp: resolved[i].needsMrp ? Number(resolved[i].mrp) : undefined,
       }));
       const { results } = await api.bulkReceive({
         supplierName: supplier.name.trim(), supplierGstin: supplier.gstin.trim(), invoiceNo: typedNo, invoiceDate, priceMode, rows: payloadRows,
@@ -326,7 +347,7 @@ export default function BulkReceiveModal({
         </div>
         <div className="sm:col-span-2">
           <label className="label" htmlFor="price-mode">Prices on this bill</label>
-          <select id="price-mode" className="input" value={priceMode} onChange={(e) => setPriceMode(e.target.value as TaxMode)}>
+          <select id="price-mode" className="input" value={billMode} onChange={(e) => setPriceMode(e.target.value as BillMode)}>
             {PRICE_MODES.map((m) => (
               <option key={m.value} value={m.value}>{m.label}</option>
             ))}
@@ -409,13 +430,15 @@ export default function BulkReceiveModal({
                 {!x.piece && field("Sticks per pack", x.sticks, "sticksPerPack", "numeric")}
                 {field("HSN", x.hsn, "hsnCode", "numeric")}
                 {field("GST %", x.rate, "gstRate")}
-                {priceMode === "MRP" && field(x.piece ? "MRP per pc" : "MRP per pack", x.mrp, "mrp")}
+                {x.needsMrp && field(x.piece ? "MRP per pc" : "MRP per pack", x.mrp, "mrp")}
                 {isNewRow(r) && field("Selling price", r.unitPrice, "unitPrice")}
               </div>
               <p className="text-xs text-muted-foreground">
                 {x.figures
-                  ? `${formatMoney(x.figures.rate)} per ${x.piece ? "pc" : "M"}${r.price === null && x.last ? ` (from bill ${x.last.invoiceNo})` : ""} · ${x.figures.packs} ${x.piece ? "pcs" : "packs"} · Taxable ${formatMoney(x.figures.taxable)} · GST ${formatMoney(x.figures.tax)} · Amount ${formatMoney(x.figures.amount)}`
-                  : r.quantity && x.stickCount >= 1 && x.packs === null
+                  ? `${formatMoney(x.figures.rate)} per ${x.piece ? "pc" : "M"}${r.price === null && x.last ? ` (from bill ${x.last.invoiceNo})` : ""} · ${x.figures.packs} ${x.piece ? "pcs" : "packs"} · ${billMode === "EXCLUSIVE_MRP" && x.needsMrp ? "GST value on MRP" : "Taxable"} ${formatMoney(x.figures.taxable)} · GST ${formatMoney(x.figures.tax)} · Amount ${formatMoney(x.figures.amount)}`
+                  : x.needsMrp && r.quantity && x.price && !(Number(x.mrp) > 0)
+                    ? `Enter the MRP per ${x.piece ? "piece" : "pack"} to work out the GST.`
+                    : r.quantity && x.stickCount >= 1 && x.packs === null
                     ? `This quantity isn't a whole number of ${x.piece ? "pieces" : "packs"}.`
                     : x.piece ? "Fill in quantity and total price to see the figures." : "Fill in quantity, total price and sticks per pack to see the figures."}
               </p>
@@ -429,7 +452,7 @@ export default function BulkReceiveModal({
       </button>
 
       <dl className="grid grid-cols-3 gap-2 rounded-lg border border-border p-3 text-center text-sm">
-        <div><dt className="text-xs text-muted-foreground">Taxable</dt><dd className="font-semibold tabular-nums">{formatMoney(total((f) => f.taxable))}</dd></div>
+        <div><dt className="text-xs text-muted-foreground">{billMode === "EXCLUSIVE_MRP" ? "GST value on MRP" : "Taxable"}</dt><dd className="font-semibold tabular-nums">{formatMoney(total((f) => f.taxable))}</dd></div>
         <div><dt className="text-xs text-muted-foreground">GST</dt><dd className="font-semibold tabular-nums">{formatMoney(total((f) => f.tax))}</dd></div>
         <div><dt className="text-xs text-muted-foreground">Bill amount</dt><dd className="font-semibold tabular-nums">{formatMoney(total((f) => f.amount))}</dd></div>
       </dl>

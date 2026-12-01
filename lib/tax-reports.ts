@@ -210,7 +210,7 @@ export async function purchaseRegisterTable(month: string): Promise<Table> {
   return {
     name: "Purchase register",
     header: ["Invoice date", "Supplier invoice no", "Supplier", "Supplier GSTIN", "Price option", "HSN", "Item", "Qty (M)", "Packs", "Pcs", "Price", "Price per", "MRP per pack / pc", "Rate %", "Taxable", "CGST", "SGST", "IGST", "Total tax", "Amount"],
-    rows: lines.map((l): Row => [istDisplay(l.bill.invoiceDate), l.bill.invoiceNo, l.bill.supplierName, l.bill.supplierGstin, l.bill.priceMode, l.hsnCode, l.product.name, l.milles, l.cigPacks, l.pcs, l.price, perLabel(l.priceUnit as QtyUnit), l.mrp, l.gstRate, l.taxable, l.cgst, l.sgst, l.igst, l.taxAmt, l.amount]),
+    rows: lines.map((l): Row => [istDisplay(l.bill.invoiceDate), l.bill.invoiceNo, l.bill.supplierName, l.bill.supplierGstin, l.bill.priceMode === "EXCLUSIVE" && l.mrp ? "EXCLUSIVE, tax on MRP" : l.bill.priceMode, l.hsnCode, l.product.name, l.milles, l.cigPacks, l.pcs, l.price, perLabel(l.priceUnit as QtyUnit), l.mrp, l.gstRate, l.taxable, l.cgst, l.sgst, l.igst, l.taxAmt, l.amount]),
   };
 }
 

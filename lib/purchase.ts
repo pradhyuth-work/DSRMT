@@ -1,5 +1,5 @@
 import { round2 } from "@/lib/money";
-import { computeLine, type TaxMode } from "@/lib/gst";
+import { computeLine, evenTax, type TaxMode } from "@/lib/gst";
 
 /** Purchase-line arithmetic, shared by the inwarding form and the server so both show the same figures. */
 
@@ -37,6 +37,8 @@ export interface PurchaseFigures {
 /**
  * Null until every figure the line needs is there and valid. total is the price of the whole
  * quantity as typed (before or including GST, per the bill's mode); mrp is per pack (per piece for PCS).
+ * EXCLUSIVE with an mrp is the cigarette supplier's way: GST is worked on the MRP (as in MRP mode) and
+ * added on top of the typed price.
  * rate is the price of one M (one piece for PCS), kept so the next bill can be prefilled.
  */
 export function purchaseLine(input: {
@@ -46,7 +48,13 @@ export function purchaseLine(input: {
   if (!(quantity > 0) || (unit !== "PCS" && !(sticksPerPack >= 1)) || !(total > 0) || !(gstRate >= 0)) return null;
   const { packs, milles } = convertQty(quantity, unit, sticksPerPack);
   if (packs === null) return null;
-  const c = computeLine(mode, round2(total), 1, gstRate, mrp ? round2(mrp * packs) : null);
+  const mrpValue = mrp ? round2(mrp * packs) : null;
+  let c = computeLine(mode, round2(total), 1, gstRate, mrpValue);
+  if (mode === "EXCLUSIVE" && mrpValue) {
+    const taxable = round2((mrpValue * 100) / (100 + gstRate));
+    const tax = evenTax(taxable, gstRate);
+    c = { taxable, tax, gross: round2(round2(total) + tax) };
+  }
   if (!c) return null;
   const rate = Math.round((total / (milles ?? packs)) * 1e4) / 1e4;
   return { packs, taxable: c.taxable, tax: c.tax, amount: c.gross, rate, rateUnit: unit === "PCS" ? "PCS" : "M" };

@@ -613,7 +613,7 @@ export interface BulkReceiveRow {
   sticksPerPack: number;
   hsnCode: string;
   gstRate: number;
-  /** MRP per pack; needed when priceMode is MRP. */
+  /** MRP per pack; set when tax is worked on MRP (priceMode MRP, or EXCLUSIVE with tax on MRP). */
   mrp?: number;
 }
 
@@ -645,7 +645,7 @@ export interface PurchaseDTO {
   taxable: number;
   tax: number;
   amount: number;
-  lines: { id: string; productName: string; packs: number; quantity: number; quantityUnit: "M" | "PACK" | "PCS"; price: number; priceUnit: "M" | "PACK" | "PCS"; sticksPerPack: number; amount: number }[];
+  lines: { id: string; productName: string; packs: number; quantity: number; quantityUnit: "M" | "PACK" | "PCS"; price: number; priceUnit: "M" | "PACK" | "PCS"; sticksPerPack: number; amount: number; mrp: number | null }[];
 }
 
 export interface BulkReceiveResultRow {

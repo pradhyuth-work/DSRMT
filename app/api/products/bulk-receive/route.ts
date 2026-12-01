@@ -82,7 +82,7 @@ export async function POST(req: Request) {
         });
         lines.push({
           productId: product.id, hsnCode: r.hsnCode, gstRate: r.gstRate, quantity: r.quantity, quantityUnit: r.unit,
-          sticksPerPack: r.sticksPerPack, packs: f.packs, price: f.rate, priceUnit: f.rateUnit, mrp: priceMode === "MRP" ? r.mrp : null,
+          sticksPerPack: r.sticksPerPack, packs: f.packs, price: f.rate, priceUnit: f.rateUnit, mrp: priceMode === "INCLUSIVE" ? null : r.mrp ?? null,
           taxable: f.taxable, taxAmt: f.tax, amount: f.amount,
         });
         out.push({ row: i + 1, action: existing ? "RESTOCK" : "CREATE", productId: product.id, productCode: product.productCode, productName: product.name, newStockQty: product.stockQty });
