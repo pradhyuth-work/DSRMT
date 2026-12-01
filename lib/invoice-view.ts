@@ -40,14 +40,15 @@ export async function loadInvoiceView(id: string) {
   const pos = inv.placeOfSupply || "29";
   const intra = pos === SELLER.stateCode;
   const stateName = STATES.find((x) => x.code === pos)?.name ?? "";
-  // Same layout as the Target bill: line Amount = what the buyer pays for the line less its tax (no discount
-  // column — any scheme is already in the rate); the GST summary's SALE VAL is the MRP-based taxable value.
+  // Line Rate / Amount are what the buyer actually pays, less the GST on that line (billed 444 with 137.14 GST on
+  // MRP prints as 306.86), so there is no discount column or line. The GST summary's SALE VAL stays the MRP-based
+  // taxable value the tax is worked on.
   const rows = inv.items.map((it, i) => {
     const rate = it.gstRate ?? it.product.gstRate;
     const mrp = it.mrp ?? it.product.mrp ?? 0;
     const calc = it.taxable != null && it.taxAmt != null ? { taxable: it.taxable, tax: it.taxAmt } : (() => { const c = computeLine("MRP", it.unitPrice, it.quantity, rate, mrp); return { taxable: c?.taxable ?? it.subtotal, tax: c?.tax ?? 0 }; })();
     const pk = /(\d+)\s*s\b/i.exec(it.product.name)?.[1] ?? "";
-    const amt = round2n(calc.taxable);
+    const amt = round2n(it.subtotal - calc.tax);
     return { n: i + 1, name: it.product.name, hsn: it.hsnCode ?? it.product.hsnCode ?? "", pk, mrp, qty: it.quantity, rate: amt / it.quantity, taxable: calc.taxable, tax: calc.tax, amt, gst: rate };
   });
   const saleVal = rows.reduce((s, r) => s + r.taxable, 0);
@@ -56,9 +57,9 @@ export async function loadInvoiceView(id: string) {
   const sumQty = rows.reduce((s, r) => s + r.qty, 0);
   const mrpValue = rows.reduce((s, r) => s + r.mrp * r.qty, 0);
   const net = inv.totalAmount;
-  // Lines and SALE VAL are on MRP; what the buyer pays is lower, and the gap (scheme / trade margin) is one
-  // deduction before the net amount. The e-invoice JSON carries the same gap as ValDtls.Discount.
-  const discount = inv.taxMode === "MRP" && subTotal + sumTax - net > 0.005 ? round2n(subTotal + sumTax - net) : 0;
+  // Paise go to round off; only a real reduction of the bill total (a rupee or more) prints as a discount.
+  const gap = round2n(subTotal + sumTax - net);
+  const discount = gap >= 1 ? gap : 0;
   const round = round2n(net - (subTotal + sumTax - discount));
   const rate0 = rows[0]?.gst ?? 40;
   const addr = [o.address, [o.city, o.pincode].filter(Boolean).join(" ")].filter(Boolean).join(", ");

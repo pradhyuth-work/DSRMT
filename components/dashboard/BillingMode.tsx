@@ -30,7 +30,7 @@ const SELLER_NAME = "VARASIDHI ENTERPRISES";
 const SELLER_GSTIN = "29AEXPR8267H1ZC";
 const REASONS = ["Data entry mistake", "Wrong outlet", "Customer declined", "Other"] as const;
 
-/** Tax split for one line under the product's tax type: taxable value shown is what is billed minus the tax. */
+/** Tax split for one line under the product's tax type: the rate and amount shown are what is billed minus the tax. */
 function lineTax(item: OrderDTO["items"][number], product: ProductDTO | undefined) {
   const mode = product?.taxMode ?? "MRP";
   const rate = product?.gstRate ?? 40;
@@ -320,12 +320,12 @@ function Desk({
             </div>
             <div className="mt-4 text-xs">
               <div className="hidden grid-cols-[2fr_.5fr_.7fr_.7fr_1fr_1fr] gap-2 border-b border-[#17151f]/40 pb-1 font-bold @lg:grid">
-                <div>ITEM</div><div className="text-right">QTY</div><div className="text-right">MRP</div><div className="text-right">RATE</div><div className="text-right">TAXABLE</div><div className="text-right">GST</div>
+                <div>ITEM</div><div className="text-right">QTY</div><div className="text-right">MRP</div><div className="text-right">RATE</div><div className="text-right">AMOUNT</div><div className="text-right">GST</div>
               </div>
               {lines.map((l) => (
                 <div key={l.i.productId} className="grid grid-cols-4 gap-x-2 gap-y-1 border-b border-[#17151f]/15 py-2 @lg:grid-cols-[2fr_.5fr_.7fr_.7fr_1fr_1fr]">
                   <div className="col-span-4 font-semibold @lg:col-span-1 @lg:font-normal">{l.i.productName}{l.i.hasScheme && <span className="ml-1 rounded bg-[#17151f] px-1 text-[9px] font-bold text-white">SCHEME</span>}</div>
-                  {([["Qty", l.i.quantity], ["MRP", l.mrp ?? "—"], ["Rate", l.i.unitPrice]] as const).map(([k, v]) => (
+                  {([["Qty", l.i.quantity], ["MRP", l.mrp ?? "—"], ["Rate", l.net === null ? "—" : (l.net / l.i.quantity).toFixed(2)]] as const).map(([k, v]) => (
                     <div key={k} className="tabular-nums @lg:text-right"><span className="block text-[9px] uppercase opacity-60 @lg:hidden">{k}</span>{v}</div>
                   ))}
                   <div className="hidden text-right tabular-nums @lg:block">{l.net === null ? "—" : l.net.toFixed(2)}</div>
