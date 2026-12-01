@@ -5,7 +5,7 @@ import { authorize } from "@/lib/auth";
 import { bulkReceiveSchema } from "@/lib/validation";
 import { round2 } from "@/lib/money";
 import { reserveProductCode } from "@/lib/product-codes";
-import { financialYear, purchaseLine, type PurchaseFigures } from "@/lib/purchase";
+import { financialYear, purchaseLine } from "@/lib/purchase";
 import type { BulkReceiveResponse, BulkReceiveResultRow } from "@/lib/types";
 
 const nameKey = (name: string) => name.trim().toLowerCase();
@@ -42,12 +42,12 @@ export async function POST(req: Request) {
 
       const errors: { row: number; error: string }[] = [];
       const newNames = new Map<string, number>();
-      const figures: PurchaseFigures[] = [];
+      const figures: NonNullable<ReturnType<typeof purchaseLine>>[] = [];
       rows.forEach((r, i) => {
         const row = i + 1;
-        const f = purchaseLine({ mode: priceMode, quantity: r.quantity, unit: r.unit, sticksPerPack: r.sticksPerPack, price: r.price, priceUnit: r.priceUnit, gstRate: r.gstRate, mrp: r.mrp ?? null });
+        const f = purchaseLine({ mode: priceMode, quantity: r.quantity, unit: r.unit, sticksPerPack: r.sticksPerPack, total: r.total, gstRate: r.gstRate, mrp: r.mrp ?? null });
         if (!f) {
-          errors.push({ row, error: priceMode === "MRP" && !r.mrp ? "Enter the MRP per pack" : "The quantity doesn't come to a whole number, or its unit and price unit don't match" });
+          errors.push({ row, error: priceMode === "MRP" && !r.mrp ? "Enter the MRP per pack" : "The quantity doesn't come to a whole number of packs or pieces" });
         } else figures[i] = f;
         if (existingByName.has(nameKey(r.name))) return;
         if (r.unitPrice === undefined) {
@@ -82,7 +82,7 @@ export async function POST(req: Request) {
         });
         lines.push({
           productId: product.id, hsnCode: r.hsnCode, gstRate: r.gstRate, quantity: r.quantity, quantityUnit: r.unit,
-          sticksPerPack: r.sticksPerPack, packs: f.packs, price: r.price, priceUnit: r.priceUnit, mrp: priceMode === "MRP" ? r.mrp : null,
+          sticksPerPack: r.sticksPerPack, packs: f.packs, price: f.rate, priceUnit: f.rateUnit, mrp: priceMode === "MRP" ? r.mrp : null,
           taxable: f.taxable, taxAmt: f.tax, amount: f.amount,
         });
         out.push({ row: i + 1, action: existing ? "RESTOCK" : "CREATE", productId: product.id, productCode: product.productCode, productName: product.name, newStockQty: product.stockQty });

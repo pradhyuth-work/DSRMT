@@ -34,20 +34,34 @@ export interface PurchaseFigures {
   amount: number;
 }
 
-/** Null until every figure the line needs is there and valid. mrp is per pack (per piece for PCS). */
+/**
+ * Null until every figure the line needs is there and valid. total is the price of the whole
+ * quantity as typed (before or including GST, per the bill's mode); mrp is per pack (per piece for PCS).
+ * rate is the price of one M (one piece for PCS), kept so the next bill can be prefilled.
+ */
 export function purchaseLine(input: {
-  mode: TaxMode; quantity: number; unit: QtyUnit; sticksPerPack: number; price: number; priceUnit: QtyUnit; gstRate: number; mrp: number | null;
-}): PurchaseFigures | null {
-  const { mode, quantity, unit, sticksPerPack, price, priceUnit, gstRate, mrp } = input;
-  // Pieces are priced by the piece; cigarettes by M or pack. The two never mix.
-  if ((unit === "PCS") !== (priceUnit === "PCS")) return null;
-  if (!(quantity > 0) || (unit !== "PCS" && !(sticksPerPack >= 1)) || !(price > 0) || !(gstRate >= 0)) return null;
+  mode: TaxMode; quantity: number; unit: QtyUnit; sticksPerPack: number; total: number; gstRate: number; mrp: number | null;
+}): (PurchaseFigures & { rate: number; rateUnit: QtyUnit }) | null {
+  const { mode, quantity, unit, sticksPerPack, total, gstRate, mrp } = input;
+  if (!(quantity > 0) || (unit !== "PCS" && !(sticksPerPack >= 1)) || !(total > 0) || !(gstRate >= 0)) return null;
   const { packs, milles } = convertQty(quantity, unit, sticksPerPack);
   if (packs === null) return null;
-  // Worked on the line's total value, so a per-M price is never rounded to a per-pack price first.
-  const value = round2(price * (priceUnit === "M" ? milles! : packs));
-  const c = computeLine(mode, value, 1, gstRate, mrp ? round2(mrp * packs) : null);
-  return c ? { packs, taxable: c.taxable, tax: c.tax, amount: c.gross } : null;
+  const c = computeLine(mode, round2(total), 1, gstRate, mrp ? round2(mrp * packs) : null);
+  if (!c) return null;
+  const rate = Math.round((total / (milles ?? packs)) * 1e4) / 1e4;
+  return { packs, taxable: c.taxable, tax: c.tax, amount: c.gross, rate, rateUnit: unit === "PCS" ? "PCS" : "M" };
+}
+
+/** A past line's price as a rate per M (per piece for PCS). Older lines may be priced per pack. */
+export function ratePerBase(line: { price: number; priceUnit: QtyUnit; sticksPerPack: number }): number {
+  return line.priceUnit === "PACK" ? (line.price * STICKS_PER_M) / line.sticksPerPack : line.price;
+}
+
+/** The total a rate comes to for this quantity; null when the quantity isn't usable. */
+export function totalAtRate(rate: number, quantity: number, unit: QtyUnit, sticksPerPack: number): number | null {
+  if (!(quantity > 0) || (unit !== "PCS" && !(sticksPerPack >= 1))) return null;
+  const { packs, milles } = convertQty(quantity, unit, sticksPerPack);
+  return packs === null ? null : round2(rate * (milles ?? packs));
 }
 
 /** Indian financial year of a "YYYY-MM-DD" date, as "2026-27". */

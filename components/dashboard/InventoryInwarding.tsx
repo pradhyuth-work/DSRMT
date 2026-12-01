@@ -130,7 +130,7 @@ export default function InventoryInwarding({
                   </summary>
                   <ul className="mt-1 text-xs text-muted-foreground">
                     {p.lines.map((l) => (
-                      <li key={l.id}>{l.productName}: {l.quantity} {UNIT_LABEL[l.quantityUnit]} @ {formatMoney(l.price)}/{perLabel(l.priceUnit)} = {l.packs} {l.quantityUnit === "PCS" ? "pcs" : "packs"}</li>
+                      <li key={l.id}>{l.productName}: {l.quantity} {UNIT_LABEL[l.quantityUnit]} = {l.packs} {l.quantityUnit === "PCS" ? "pcs" : "packs"} · {formatMoney(l.amount)} (@ {formatMoney(l.price)}/{perLabel(l.priceUnit)})</li>
                     ))}
                   </ul>
                 </details>

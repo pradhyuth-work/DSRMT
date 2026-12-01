@@ -20,8 +20,9 @@ export async function GET(req: Request) {
     const sum = (xs: number[]) => round2(xs.reduce((a, b) => a + b, 0));
     const body: PurchaseDTO[] = rows.map((p) => ({
       id: p.id, supplierName: p.supplierName, supplierGstin: p.supplierGstin, invoiceNo: p.invoiceNo, invoiceDate: istDay(p.invoiceDate),
+      priceMode: p.priceMode as PurchaseDTO["priceMode"],
       taxable: sum(p.lines.map((l) => l.taxable)), tax: sum(p.lines.map((l) => l.taxAmt)), amount: sum(p.lines.map((l) => l.amount)),
-      lines: p.lines.map((l) => ({ id: l.id, productName: l.product.name, packs: l.packs, quantity: l.quantity, quantityUnit: l.quantityUnit as "M" | "PACK" | "PCS", price: l.price, priceUnit: l.priceUnit as "M" | "PACK" | "PCS" })),
+      lines: p.lines.map((l) => ({ id: l.id, productName: l.product.name, packs: l.packs, quantity: l.quantity, quantityUnit: l.quantityUnit as "M" | "PACK" | "PCS", price: l.price, priceUnit: l.priceUnit as "M" | "PACK" | "PCS", sticksPerPack: l.sticksPerPack, amount: l.amount })),
     }));
     return NextResponse.json(body);
   } catch (err) {

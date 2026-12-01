@@ -607,9 +607,8 @@ export interface BulkReceiveRow {
   quantity: number;
   /** "M" = thousands of sticks; "PCS" for items bought by the piece. */
   unit: "M" | "PACK" | "PCS";
-  /** Purchase price for one priceUnit. */
-  price: number;
-  priceUnit: "M" | "PACK" | "PCS";
+  /** Purchase price for the whole quantity. */
+  total: number;
   /** 1 for piece items. */
   sticksPerPack: number;
   hsnCode: string;
@@ -642,10 +641,11 @@ export interface PurchaseDTO {
   supplierGstin: string;
   invoiceNo: string;
   invoiceDate: string;
+  priceMode: "MRP" | "INCLUSIVE" | "EXCLUSIVE";
   taxable: number;
   tax: number;
   amount: number;
-  lines: { id: string; productName: string; packs: number; quantity: number; quantityUnit: "M" | "PACK" | "PCS"; price: number; priceUnit: "M" | "PACK" | "PCS" }[];
+  lines: { id: string; productName: string; packs: number; quantity: number; quantityUnit: "M" | "PACK" | "PCS"; price: number; priceUnit: "M" | "PACK" | "PCS"; sticksPerPack: number; amount: number }[];
 }
 
 export interface BulkReceiveResultRow {
