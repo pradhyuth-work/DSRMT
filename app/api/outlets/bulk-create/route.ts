@@ -36,7 +36,7 @@ export async function POST(req: Request) {
           routeId = match;
         }
       }
-      return { row: rowNum, name: r.name, phone: r.phone ?? "", address: r.address ?? "", gstNumber: r.gstNumber || null, routeId };
+      return { row: rowNum, name: r.name, phone: r.phone ?? "", address: r.address ?? "", gstNumber: r.gstNumber || null, pincode: r.pincode || null, routeId };
     });
 
     if (errors.length > 0) {
@@ -47,7 +47,7 @@ export async function POST(req: Request) {
       const out: BulkOutletResultRow[] = [];
       for (const p of plan) {
         const created = await tx.outlet.create({
-          data: { name: p.name, phone: p.phone, address: p.address, gstNumber: p.gstNumber, routeId: p.routeId },
+          data: { name: p.name, phone: p.phone, address: p.address, gstNumber: p.gstNumber, pincode: p.pincode, routeId: p.routeId },
           select: outletSelect,
         });
         out.push({ row: p.row, outletId: created.id, outletName: created.name, routeName: created.route?.name ?? null });

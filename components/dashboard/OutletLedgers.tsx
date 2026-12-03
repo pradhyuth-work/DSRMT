@@ -765,11 +765,12 @@ function EditOutletForm({ outlet, routes, onDone }: { outlet: OutletDTO; routes:
   const [phone, setPhone] = useState(outlet.phone);
   const [address, setAddress] = useState(outlet.address);
   const [gstNumber, setGstNumber] = useState(outlet.gstNumber ?? "");
+  const [pincode, setPincode] = useState(outlet.pincode ?? "");
   const [routeId, setRouteId] = useState(outlet.routeId ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const valid = name.trim().length > 0;
+  const valid = name.trim().length > 0 && (pincode === "" || /^[0-9]{6}$/.test(pincode));
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -782,6 +783,7 @@ function EditOutletForm({ outlet, routes, onDone }: { outlet: OutletDTO; routes:
         phone: phone.trim(),
         address: address.trim(),
         gstNumber: gstNumber.trim() ? gstNumber.trim().toUpperCase() : null,
+        pincode: pincode || null,
         routeId: routeId || null,
       });
       await onDone(`${name.trim()} updated`);
@@ -814,6 +816,18 @@ function EditOutletForm({ outlet, routes, onDone }: { outlet: OutletDTO; routes:
           onChange={(e) => setGstNumber(e.target.value)}
           placeholder="15-character GSTIN, or leave blank"
           maxLength={15}
+        />
+      </div>
+      <div>
+        <label className="label" htmlFor="eo-pincode">Pincode</label>
+        <input
+          id="eo-pincode"
+          className="input"
+          inputMode="numeric"
+          value={pincode}
+          onChange={(e) => setPincode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+          placeholder="6 digits, e.g. 560087"
+          maxLength={6}
         />
       </div>
       <div>

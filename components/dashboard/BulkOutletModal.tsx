@@ -13,13 +13,14 @@ interface GridRow {
   phone: string;
   address: string;
   gstNumber: string;
+  pincode: string;
   routeName: string;
 }
 
 let nextKey = 1;
-const emptyRow = (): GridRow => ({ key: nextKey++, name: "", phone: "", address: "", gstNumber: "", routeName: "" });
+const emptyRow = (): GridRow => ({ key: nextKey++, name: "", phone: "", address: "", gstNumber: "", pincode: "", routeName: "" });
 
-const TEMPLATE = "name,phone,address,gstNumber,routeName\nGreen Leaf Cafe,9876500010,12 MG Road Bengaluru,29ABCDE1234F1Z5,Ravi Kumar's Route\n";
+const TEMPLATE = "name,phone,address,gstNumber,pincode,routeName\nGreen Leaf Cafe,9876500010,12 MG Road Bengaluru,29ABCDE1234F1Z5,560001,Ravi Kumar's Route\n";
 
 /** Minimal CSV parser: comma-separated, double-quote escaping (a "" inside a quoted field is a literal quote). */
 function parseCsv(text: string): string[][] {
@@ -56,8 +57,9 @@ function rowsFromCsv(text: string): GridRow[] {
   const iPhone = col("phone");
   const iAddress = col("address");
   const iGst = col("gstnumber");
+  const iPin = col("pincode");
   const iRoute = col("routename");
-  const hasHeader = [iName, iPhone, iAddress, iGst, iRoute].some((i) => i >= 0);
+  const hasHeader = [iName, iPhone, iAddress, iGst, iPin, iRoute].some((i) => i >= 0);
   const dataRows = hasHeader ? parsed.slice(1) : parsed;
   return dataRows.map((r) => ({
     key: nextKey++,
@@ -65,7 +67,8 @@ function rowsFromCsv(text: string): GridRow[] {
     phone: (iPhone >= 0 ? r[iPhone] : r[1])?.trim() ?? "",
     address: (iAddress >= 0 ? r[iAddress] : r[2])?.trim() ?? "",
     gstNumber: (iGst >= 0 ? r[iGst] : r[3])?.trim() ?? "",
-    routeName: (iRoute >= 0 ? r[iRoute] : r[4])?.trim() ?? "",
+    pincode: (iPin >= 0 ? r[iPin] : hasHeader ? "" : r[4])?.trim().replace(/\D/g, "") ?? "",
+    routeName: (iRoute >= 0 ? r[iRoute] : hasHeader ? "" : r[5])?.trim() ?? "",
   }));
 }
 
@@ -127,6 +130,7 @@ export default function BulkOutletModal({ routes, onDone }: { routes: RouteDTO[]
           phone: r.phone.trim() || undefined,
           address: r.address.trim() || undefined,
           gstNumber: r.gstNumber.trim() || undefined,
+          pincode: r.pincode.trim() || undefined,
           routeName: r.routeName.trim() || undefined,
         }));
       const { results } = await api.bulkCreateOutlets({ rows: payloadRows });
@@ -172,7 +176,7 @@ export default function BulkOutletModal({ routes, onDone }: { routes: RouteDTO[]
         <textarea
           id="paste-outlet-rows"
           className="input h-20 font-mono text-xs"
-          placeholder={"name,phone,address,gstNumber,routeName"}
+          placeholder={"name,phone,address,gstNumber,pincode,routeName"}
           value={pasteText}
           onChange={(e) => setPasteText(e.target.value)}
           onBlur={() => pasteText.trim() && loadRows(pasteText)}
@@ -181,7 +185,7 @@ export default function BulkOutletModal({ routes, onDone }: { routes: RouteDTO[]
 
       <p className="text-xs text-muted-foreground">
         <b>routeName</b> must match an existing route exactly (case-insensitive) — leave it blank for no route. Only
-        <b> name</b> is required; phone, address and GST number are all optional.
+        <b> name</b> is required; phone, address, GST number and pincode are all optional (a 6-digit pincode is needed before an e-invoice can be made).
       </p>
 
       <div className="overflow-x-auto rounded-lg border border-border">
@@ -192,6 +196,7 @@ export default function BulkOutletModal({ routes, onDone }: { routes: RouteDTO[]
               <th className="th min-w-[130px]">Phone</th>
               <th className="th min-w-[240px]">Address</th>
               <th className="th min-w-[150px]">GST number</th>
+              <th className="th min-w-[110px]">Pincode</th>
               <th className="th min-w-[170px]">Route</th>
               <th className="th w-8" />
             </tr>
@@ -203,6 +208,7 @@ export default function BulkOutletModal({ routes, onDone }: { routes: RouteDTO[]
                 <td className="p-1 min-w-[130px]"><input className="input py-1" value={r.phone} onChange={(e) => update(r.key, { phone: e.target.value })} /></td>
                 <td className="p-1 min-w-[240px]"><input className="input py-1" value={r.address} onChange={(e) => update(r.key, { address: e.target.value })} /></td>
                 <td className="p-1 min-w-[150px]"><input className="input py-1" value={r.gstNumber} onChange={(e) => update(r.key, { gstNumber: e.target.value.toUpperCase() })} maxLength={15} placeholder="Optional" /></td>
+                <td className="p-1 min-w-[110px]"><input className="input py-1" inputMode="numeric" value={r.pincode} onChange={(e) => update(r.key, { pincode: e.target.value.replace(/\D/g, "").slice(0, 6) })} maxLength={6} placeholder="6 digits" /></td>
                 <td className="p-1 min-w-[170px]">
                   <Combobox
                     value={r.routeName}
@@ -224,7 +230,7 @@ export default function BulkOutletModal({ routes, onDone }: { routes: RouteDTO[]
                   </button>
                 </td>
                 {rowErrors.has(i + 1) && (
-                  <td colSpan={6} className="px-2 pb-1 text-xs text-danger-foreground">{rowErrors.get(i + 1)}</td>
+                  <td colSpan={7} className="px-2 pb-1 text-xs text-danger-foreground">{rowErrors.get(i + 1)}</td>
                 )}
               </tr>
             ))}

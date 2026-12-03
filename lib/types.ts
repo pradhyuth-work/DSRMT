@@ -108,6 +108,8 @@ export interface UpdateOutletInput {
   phone?: string;
   address?: string;
   gstNumber?: string | null;
+  /** 6 digits, or null/blank to clear. */
+  pincode?: string | null;
   routeId?: string | null;
 }
 
@@ -116,6 +118,8 @@ export interface BulkOutletRow {
   phone?: string;
   address?: string;
   gstNumber?: string;
+  /** 6 digits; optional here, but needed before an e-invoice can be made. */
+  pincode?: string;
   /** Matched by exact (case-insensitive) name against an existing route. Blank = no route. */
   routeName?: string;
 }

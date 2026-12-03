@@ -387,10 +387,16 @@ export const updateOutletSchema = z
     phone: phone.optional(),
     address: address.optional(),
     gstNumber,
+    pincode: z
+      .preprocess(
+        (v) => (typeof v === "string" && v.trim() === "" ? null : v),
+        z.string().trim().regex(/^[0-9]{6}$/, "Pincode must be 6 digits").nullable(),
+      )
+      .optional(),
     routeId: id.nullable().optional(),
   })
   .refine(
-    (v) => v.name !== undefined || v.phone !== undefined || v.address !== undefined || v.gstNumber !== undefined || v.routeId !== undefined,
+    (v) => v.name !== undefined || v.phone !== undefined || v.address !== undefined || v.gstNumber !== undefined || v.pincode !== undefined || v.routeId !== undefined,
     "Nothing to update",
   ) satisfies z.ZodType<UpdateOutletInput, z.ZodTypeDef, unknown>;
 
@@ -417,6 +423,11 @@ const bulkOutletRowSchema = z.object({
     .toUpperCase()
     .optional()
     .refine((v) => !v || /^[0-9A-Z]{15}$/.test(v), "GST number must be 15 characters"),
+  pincode: z
+    .string()
+    .trim()
+    .optional()
+    .refine((v) => !v || /^[0-9]{6}$/.test(v), "Pincode must be 6 digits"),
   routeName: z.string().trim().max(120).optional(),
 });
 
