@@ -259,26 +259,39 @@ async function downloadInvoiceImage(orderId: string): Promise<void> {
   }
 }
 
-/** Opens the printable A5 invoice for a bill made in the app in a new window and starts printing. */
+/** Prints the A5 invoice for a bill made in the app from a hidden frame inside the app's own window,
+ * so no browser tab or window opens -- the print dialog comes up right over the app. */
 async function printInvoice(orderId: string): Promise<void> {
   const token = getToken();
-  const w = window.open("", "_blank");
-  if (!w) throw new ApiRequestError("Allow pop-ups to print the invoice");
-  try {
-    const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}/print`, { headers: token ? { Authorization: `Bearer ${token}` } : {}, cache: "no-store" });
-    if (!res.ok) {
-      const data: unknown = await res.json().catch(() => null);
-      throw new ApiRequestError((data as ApiError | null)?.error ?? `Request failed (${res.status})`);
-    }
-    const html = (await res.text()).replace("<head>", `<head><base href="${window.location.origin}/">`);
-    w.document.open();
-    w.document.write(html);
-    w.document.close();
-    w.addEventListener("load", () => setTimeout(() => w.print(), 300));
-  } catch (e) {
-    w.close();
-    throw e;
+  const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}/print`, { headers: token ? { Authorization: `Bearer ${token}` } : {}, cache: "no-store" });
+  if (!res.ok) {
+    const data: unknown = await res.json().catch(() => null);
+    throw new ApiRequestError((data as ApiError | null)?.error ?? `Request failed (${res.status})`);
   }
+  const html = (await res.text()).replace("<head>", `<head><base href="${window.location.origin}/">`);
+
+  const frame = document.createElement("iframe");
+  frame.setAttribute("aria-hidden", "true");
+  frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;";
+  const cleanup = () => { setTimeout(() => frame.remove(), 1000); };
+  await new Promise<void>((resolve, reject) => {
+    frame.onload = () => {
+      const win = frame.contentWindow;
+      if (!win) { frame.remove(); reject(new ApiRequestError("Could not open the print view")); return; }
+      // Let the logo and QR code finish loading before the page is printed.
+      const imgs = Array.from(win.document.images).filter((i) => !i.complete);
+      const ready = Promise.all(imgs.map((i) => new Promise<void>((r) => { i.onload = i.onerror = () => r(); })));
+      void Promise.race([ready, new Promise((r) => setTimeout(r, 3000))]).then(() => {
+        win.addEventListener("afterprint", cleanup, { once: true });
+        setTimeout(cleanup, 5 * 60_000); // safety net if afterprint never fires
+        win.focus();
+        win.print();
+        resolve();
+      });
+    };
+    frame.srcdoc = html;
+    document.body.appendChild(frame);
+  });
 }
 
 export const api = {
