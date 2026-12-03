@@ -39,7 +39,7 @@ const ENTRY_LABELS: Partial<Record<PaymentMethod, { section: string; ref: string
   VOUCHER: { section: "Vouchers", ref: "Voucher no.", placeholder: "e.g. V-1042", add: "Add voucher" },
 };
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 
 export function CollectPaymentForm({
   target,

@@ -247,7 +247,7 @@ export default function OrdersView({
               className="w-44"
               from={dateRange.from?.slice(0, 10) ?? ""}
               to={dateRange.to?.slice(0, 10) ?? ""}
-              onChange={(from, to) => setDateRange({ from: `${from}T00:00:00.000Z`, to: `${to}T23:59:59.999Z` })}
+              onChange={(from, to) => setDateRange({ from: `${from}T00:00:00.000+05:30`, to: `${to}T23:59:59.999+05:30` })}
             />
             {(dateRange.from || dateRange.to) && (
               <button

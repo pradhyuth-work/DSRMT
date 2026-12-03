@@ -22,12 +22,12 @@ export async function GET(req: Request) {
     const csv = toCsv(
       ["Date", "Outlet", "Collected By", "Method", "Cheque #", "Cheque Date", "Cheque Status", "Amount", "Invoice #", "Notes"],
       payments.map((p) => [
-        new Date(p.createdAt).toLocaleString("en-IN"),
+        new Date(p.createdAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }),
         p.outletName,
         p.staffName,
         p.paymentMethod,
         p.chequeNumber ?? "",
-        p.chequeDate ? new Date(p.chequeDate).toLocaleDateString("en-IN") : "",
+        p.chequeDate ? new Date(p.chequeDate).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" }) : "",
         p.paymentMethod === "CHEQUE" ? (p.chequeStatus === "BOUNCED" ? "Bounced" : "Active") : "",
         formatMoney(p.amount),
         p.invoiceNumber ?? "Unbilled",

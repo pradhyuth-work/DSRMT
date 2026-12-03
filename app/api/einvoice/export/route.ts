@@ -89,7 +89,7 @@ export async function GET(req: Request) {
     if (ready.length === 0) throw new HttpError(400, "No bill is ready for an e-invoice — check the report for what is missing");
     await prisma.invoice.updateMany({ where: { id: { in: ready.map((r) => r.inv.id) } }, data: { einvExportedAt: new Date() } });
 
-    const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
+    const stamp = new Date().toLocaleString("sv-SE", { timeZone: "Asia/Kolkata" }).slice(0, 16).replace(/[-: ]/g, "");
     return new Response(JSON.stringify(ready.map((r) => r.res.json), null, 1), {
       headers: {
         "Content-Type": "application/json; charset=utf-8",

@@ -388,7 +388,7 @@ export default function Dashboard() {
     .slice(0, 2)
     .join("")
     .toUpperCase();
-  const today = new Date().toLocaleDateString("en-IN", { weekday: "long", day: "2-digit", month: "long", year: "numeric" });
+  const today = new Date().toLocaleDateString("en-IN", { weekday: "long", day: "2-digit", month: "long", year: "numeric", timeZone: "Asia/Kolkata" });
 
   return (
     <div className="ops-app flex min-h-screen">

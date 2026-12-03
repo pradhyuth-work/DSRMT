@@ -8,7 +8,6 @@ const MONTHS = ["January", "February", "March", "April", "May", "June", "July", 
 const WEEKDAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 
 // Days are handled as "yyyy-mm-dd" strings and stepped in UTC, so no time zone can shift them.
-const pad = (n: number) => String(n).padStart(2, "0");
 const utc = (day: string) => new Date(`${day}T00:00:00Z`);
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 const addDays = (day: string, n: number) => {
@@ -23,10 +22,7 @@ const addMonths = (day: string, n: number) => {
   return iso(new Date(Date.UTC(y, m - 1 + n, Math.min(d, last))));
 };
 const show = (day: string) => day.split("-").reverse().join("-");
-const localToday = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-};
+const localToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 
 /**
  * One calendar for a from–to range: the first tap picks the start, the second the end (either order;

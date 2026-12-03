@@ -39,7 +39,7 @@ export async function GET(req: Request) {
       orders.flatMap((o) => {
         const split = splitOrderGst(o.totalAmount, o.items);
         return o.items.map((i) => [
-          new Date(o.createdAt).toLocaleString("en-IN"),
+          new Date(o.createdAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }),
           o.invoiceNumber ?? "Not billed",
           o.outletName,
           o.staffName,

@@ -13,10 +13,10 @@ function toDateInput(iso: string | undefined): string {
 }
 
 function startOfDayIso(dateInput: string): string {
-  return `${dateInput}T00:00:00.000Z`;
+  return `${dateInput}T00:00:00.000+05:30`; // India day boundaries
 }
 function endOfDayIso(dateInput: string): string {
-  return `${dateInput}T23:59:59.999Z`;
+  return `${dateInput}T23:59:59.999+05:30`;
 }
 
 const PRESETS: { label: string; days: number | "month" | "all" }[] = [

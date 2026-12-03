@@ -19,8 +19,8 @@ export async function GET(req: Request) {
     const backup = await buildBackup();
 
     const now = new Date();
-    const pad = (n: number) => String(n).padStart(2, "0");
-    const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
+    // India time (the server itself runs in UTC).
+    const stamp = now.toLocaleString("sv-SE", { timeZone: "Asia/Kolkata" }).slice(0, 16).replace(/[-: ]/g, (c) => (c === " " ? "-" : c === ":" ? "" : c));
 
     return new Response(JSON.stringify(backup), {
       headers: {
