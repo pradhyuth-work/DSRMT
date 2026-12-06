@@ -166,7 +166,7 @@ async function downloadInvoiceImage(orderId: string): Promise<void> {
     const img = new Image();
     img.onload = () => resolve(img);
     img.onerror = () => resolve(null);
-    img.src = "/varasidhi-logo.png";
+    img.src = "/invoice-logo-sq.png";
   });
   const qr = await new Promise<HTMLImageElement | null>((resolve) => {
     if (!layout.qr) return resolve(null);

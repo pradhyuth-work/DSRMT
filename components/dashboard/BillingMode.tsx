@@ -310,7 +310,7 @@ function Desk({
         {order && (
           <div className="rounded-3xl border-t-4 border-accent bg-white p-5 text-[#17151f] shadow-[0_24px_60px_-24px_rgba(214,53,106,.55)] @lg:p-7">
             <div className="flex flex-wrap items-start justify-between gap-2 border-b-2 border-[#17151f] pb-3">
-              <div className="flex items-center gap-2"><img src="/varasidhi-logo.png" alt="" className="h-10 w-10 rounded-lg" /><div><div className="text-base font-bold tracking-wider @lg:text-lg">{SELLER_NAME}</div><div className="text-xs">GSTIN {SELLER_GSTIN}</div></div></div>
+              <div className="flex items-center gap-2"><img src="/invoice-logo-sq.png" alt="" className="h-10 w-10" /><div><div className="text-base font-bold tracking-wider @lg:text-lg">{SELLER_NAME}</div><div className="text-xs">GSTIN {SELLER_GSTIN}</div></div></div>
               <div className="flex w-full items-center justify-between @lg:block @lg:w-auto @lg:text-right"><div className="text-sm font-bold tracking-[.18em]">TAX INVOICE</div><div className="text-[10px] tracking-widest text-[#8a5a00]">DRAFT · NOT YET ISSUED</div></div>
             </div>
             <div className="mt-3 flex justify-between gap-4">

@@ -45,7 +45,7 @@ ${einv.ewb ? `<div style="display:flex;flex-wrap:wrap">${num("EWB NO", einv.ewb.
       : "";
     const header = `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding-bottom:9px;border-bottom:2px solid #0F2B2A">
 <div style="display:flex;gap:10px;align-items:center;min-width:0">
-<img src="/varasidhi-logo.png" style="width:52px;height:52px;border-radius:12px;flex:0 0 auto" alt="">
+<img src="/invoice-logo-sq.png" style="width:52px;height:52px;flex:0 0 auto" alt="">
 <div><div style="font-weight:700;font-size:20px;letter-spacing:.07em;line-height:1;color:#0F2B2A">VARASIDHI ENTERPRISES</div>
 <div style="font-size:8px;margin-top:4px;color:#3C4F4E">${esc(SELLER.addr1)}, ${esc(SELLER.addr2)},<br>${esc(SELLER.location)} ${SELLER.pincode}</div>
 <div style="font-size:8.5px;margin-top:3px">GSTIN: <b>${SELLER.gstin}</b></div></div></div>
