@@ -156,6 +156,7 @@ type DrawCmd =
   | { t: "text"; x: number; y: number; w: number; s: string; size: number; bold: boolean; right: boolean; gray: boolean }
   | { t: "line"; x1: number; y1: number; x2: number; y2: number; width: number; gray: boolean }
   | { t: "rect"; x: number; y: number; w: number; h: number; width: number }
+  | { t: "fill"; x: number; y: number; w: number; h: number; ink: boolean }
   | { t: "image"; x: number; y: number; w: number; h: number }
   | { t: "qr"; x: number; y: number; w: number; h: number };
 
