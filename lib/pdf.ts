@@ -32,6 +32,7 @@ export type DrawCmd =
   | { t: "text"; x: number; y: number; w: number; s: string; size: number; bold: boolean; right: boolean; gray: boolean }
   | { t: "line"; x1: number; y1: number; x2: number; y2: number; width: number; gray: boolean }
   | { t: "rect"; x: number; y: number; w: number; h: number; width: number }
+  | { t: "fill"; x: number; y: number; w: number; h: number; ink: boolean }
   | { t: "image"; x: number; y: number; w: number; h: number }
   | { t: "qr"; x: number; y: number; w: number; h: number };
 
@@ -43,16 +44,21 @@ export class PdfPage {
     const w = textWidth(s, size, o.bold);
     this.cmds.push({ t: "text", x, y, w, s, size, bold: !!o.bold, right: o.align === "right", gray: !!o.gray });
     const px = o.align === "right" ? x - w : x;
-    const c = o.gray ? "0.35 0.42 0.42 rg" : "0.06 0.17 0.16 rg";
+    const c = o.gray ? "0.33 0.33 0.33 rg" : "0 0 0 rg";
     this.ops.push(`BT ${c} /${o.bold ? "F2" : "F1"} ${n(size)} Tf ${n(px)} ${n(A5.h - y)} Td (${esc(s)}) Tj ET`);
   }
   line(x1: number, y1: number, x2: number, y2: number, width = 0.5, gray = false) {
     this.cmds.push({ t: "line", x1, y1, x2, y2, width, gray });
-    this.ops.push(`${gray ? "0.78 0.83 0.82" : "0.06 0.17 0.16"} RG ${n(width)} w ${n(x1)} ${n(A5.h - y1)} m ${n(x2)} ${n(A5.h - y2)} l S`);
+    this.ops.push(`${gray ? "0.63 0.63 0.63" : "0 0 0"} RG ${n(width)} w ${n(x1)} ${n(A5.h - y1)} m ${n(x2)} ${n(A5.h - y2)} l S`);
   }
   rect(x: number, y: number, w: number, h: number, width = 1) {
     this.cmds.push({ t: "rect", x, y, w, h, width });
-    this.ops.push(`0.06 0.17 0.16 RG ${n(width)} w ${n(x)} ${n(A5.h - y - h)} ${n(w)} ${n(h)} re S`);
+    this.ops.push(`0 0 0 RG ${n(width)} w ${n(x)} ${n(A5.h - y - h)} ${n(w)} ${n(h)} re S`);
+  }
+  /** A solid block: light grey (a tint behind a heading) or black (a bar). Black and white only, for mono printers. */
+  fill(x: number, y: number, w: number, h: number, ink = false) {
+    this.cmds.push({ t: "fill", x, y, w, h, ink });
+    this.ops.push(`${ink ? "0 0 0" : "0.94 0.94 0.94"} rg ${n(x)} ${n(A5.h - y - h)} ${n(w)} ${n(h)} re f`);
   }
   image(x: number, y: number, w: number, h: number) {
     this.cmds.push({ t: "image", x, y, w, h });

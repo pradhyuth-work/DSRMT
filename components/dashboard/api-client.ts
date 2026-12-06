@@ -189,9 +189,9 @@ async function downloadInvoiceImage(orderId: string): Promise<void> {
   );
   const family = faces.every(Boolean) ? "InvoiceSans, Helvetica, Arial, sans-serif" : "Helvetica, Arial, sans-serif";
   const scale = 4;
-  const ink = "#0F2B29";
-  const gray = "#5A6B6B";
-  const light = "#C7D4D2";
+  const ink = "#000000";
+  const gray = "#555555";
+  const light = "#A0A0A0";
   const drawPage = async (cmds: DrawCmd[]) => {
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(layout.w * scale);
@@ -225,6 +225,9 @@ async function downloadInvoiceImage(orderId: string): Promise<void> {
         ctx.moveTo(c.x1, c.y1);
         ctx.lineTo(c.x2, c.y2);
         ctx.stroke();
+      } else if (c.t === "fill") {
+        ctx.fillStyle = c.ink ? ink : "#F0F0F0";
+        ctx.fillRect(c.x, c.y, c.w, c.h);
       } else if (c.t === "rect") {
         ctx.strokeStyle = ink;
         ctx.lineWidth = c.width;

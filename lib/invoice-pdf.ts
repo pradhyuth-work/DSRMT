@@ -1,170 +1,211 @@
 import { SELLER } from "@/lib/seller";
 import { LOGO_PNG_BASE64 } from "@/lib/logo-data";
 import { A5, PdfPage, buildPdf, fit, textWidth } from "@/lib/pdf";
-import { f2, ist, type loadInvoiceView } from "@/lib/invoice-view";
+import { ist, type loadInvoiceView } from "@/lib/invoice-view";
+import { inr2, inrInt, rupeesInWords } from "@/lib/format-inr";
 import { pngToGray } from "@/lib/png";
 
 type View = Awaited<ReturnType<typeof loadInvoiceView>>;
 
+// The QCOM invoice format on an A5 page: black, white and light grey only (printed on mono printers), a big invoice
+// number top right, a tinted details strip, tinted party cards with a black bar, a tinted table header, and a footer
+// row carrying the IRN, QR code, terms and the signature.
 const M = 28;
 const R = A5.w - M; // right edge
 const ROW_H = 14;
-const ROWS_FIRST = 15; // rows that fit between the table header and the footer block
-const ROWS_WITH_IRN = 14; // rows on the last page when the header also carries the QR code and IRN
-const QR = 85; // as large as the space allows: the signed code is dense
-const IRN_SHIFT = 41; // how far the e-invoice lines push the rest of the header down
+const TABLE_Y = 224; // baseline of the first line row
+const ROWS_FULL = 22; // rows on a page that carries on to the next
+const QR = 60; // the signed code is dense: keep it as large as the footer allows
+const FOOT_H = 66; // the footer row: IRN, QR, terms, signature
+const FOOT_TOP = 575 - FOOT_H; // y of the rule above the footer row
 
 /** Word-wraps to the given width, at most `maxLines` lines. */
-function wrap(s: string, size: number, width: number, maxLines: number): string[] {
+function wrap(s: string, size: number, width: number, maxLines: number, bold = false): string[] {
   const out: string[] = [];
   let cur = "";
   for (const w of s.split(/\s+/).filter(Boolean)) {
     const t = cur ? `${cur} ${w}` : w;
-    if (textWidth(t, size) <= width || !cur) cur = t;
+    if (textWidth(t, size, bold) <= width || !cur) cur = t;
     else { out.push(cur); cur = w; }
   }
   if (cur) out.push(cur);
   return out.slice(0, maxLines);
 }
 
-function header(pg: PdfPage, v: View, logo: boolean, hasQr: boolean) {
+/** Cuts a long unbroken string (an IRN) into lines of at most `width` points. */
+function chop(s: string, size: number, width: number, bold: boolean): string[] {
+  const out: string[] = [];
+  let cur = "";
+  for (const ch of s) {
+    if (textWidth(cur + ch, size, bold) > width) { out.push(cur); cur = ch; } else cur += ch;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+/** The totals block's height and where it starts, worked out from the number of GST rate rows and total lines. */
+function footerGeometry(v: View) {
+  const n = Math.max(1, v.slabs.length);
+  const left = 8 + 12 + 10 * n + 3 + 12 + 4 + 26; // GST box, items line, amount in words
+  const lines = 1 + (v.intra ? 2 : 1) + (v.discount > 0 ? 1 : 0) + 1; // sub total, tax, discount, round off
+  const right = 8 + lines * 9 + 6 + 28; // total lines, NET AMT box
+  const top = FOOT_TOP - 6 - Math.max(left, right);
+  const cap = Math.floor((top - 4 - (TABLE_Y + 5)) / ROW_H) + 1; // line rows that fit above the totals
+  return { top, cap };
+}
+
+function header(pg: PdfPage, v: View, page: number, pages: number) {
   const { inv, o, pos, stateName, addr, ship, when, einv: e } = v;
-  // An e-invoice puts its QR code beside the invoice details and its numbers just under them.
-  const right0 = e ? R - QR - 6 : R; // right edge of the details
-  const d = e ? IRN_SHIFT : 0;
-  if (logo) pg.image(M, 28, 40, 40);
-  pg.text(M + 50, 44, "VARASIDHI ENTERPRISES", 16, { bold: true });
-  pg.text(M + 50, 54, `${SELLER.addr1}, ${SELLER.addr2},`, 6.5, { gray: true });
-  pg.text(M + 50, 62, `${SELLER.location} ${SELLER.pincode}`, 6.5, { gray: true });
-  pg.text(M + 50, 71, `GSTIN: ${SELLER.gstin}`, 7, { bold: true });
-  pg.text(R, 40, "TAX INVOICE", 12, { bold: true, align: "right" });
-  pg.text(R, 49, "ORIGINAL FOR RECIPIENT", 6, { align: "right", gray: true });
-  if (e?.test) pg.text(R, 69, "TEST ONLY - NOT A VALID E-INVOICE", 6.5, { bold: true, align: "right" });
+  pg.image(M, 26, 38, 38);
+  pg.text(M + 46, 40, "VARASIDHI ENTERPRISES", 14, { bold: true });
+  pg.text(M + 46, 50, `${SELLER.addr1}, ${SELLER.addr2},`, 6.5, { gray: true });
+  pg.text(M + 46, 58, `${SELLER.location} ${SELLER.pincode}`, 6.5, { gray: true });
+  pg.text(M + 46, 67, `GSTIN: ${SELLER.gstin}`, 7, { bold: true });
+  pg.text(R, 34, "TAX INVOICE", 8, { bold: true, align: "right" });
+  // The invoice number gets whatever width the name leaves; a long number shrinks instead of running into it.
+  let numSize = 17;
+  const room = R - (M + 46 + textWidth("VARASIDHI ENTERPRISES", 14, true)) - 14;
+  while (numSize > 9 && textWidth(v.invoiceNumber, numSize, true) > room) numSize -= 0.5;
+  pg.text(R, 51, v.invoiceNumber, numSize, { bold: true, align: "right" });
+  pg.text(R, 60, "ORIGINAL FOR RECIPIENT", 5.5, { align: "right", gray: true });
+  if (e?.test) pg.text(R, 68, "TEST ONLY - NOT A VALID E-INVOICE", 6, { bold: true, align: "right" });
+  else if (pages > 1) pg.text(R, 68, `PAGE ${page} OF ${pages}`, 6.5, { bold: true, align: "right" });
+  if (e?.test && pages > 1) pg.text(R, 76, `PAGE ${page} OF ${pages}`, 6.5, { bold: true, align: "right" });
   pg.line(M, 80, R, 80, 1.5);
 
-  const c1 = e ? [M, M + 95, M + 190] : [M, M + 130, M + 250];
-  ["INVOICE NO", "INVOICE DATE", "PLACE OF SUPPLY"].forEach((l, i) => pg.text(c1[i], 89, l, 5.5, { gray: true }));
-  pg.text(c1[0], 101, v.invoiceNumber, 11, { bold: true });
-  pg.text(c1[1], 101, ist(when, false), 10, { bold: true });
-  pg.text(c1[2], 101, fit(`${pos}${stateName ? ` - ${stateName}` : ""}`, 8.5, right0 - c1[2], true), 8.5, { bold: true });
-  pg.line(M, 107, right0, 107, 0.5, true);
-
-  const c2 = e ? [M, M + 62, M + 150, M + 207] : [M, M + 95, M + 210, M + 275];
-  ["VEHICLE NO", "DATE & TIME OF SUPPLY", "REVERSE CHARGE", "REP"].forEach((l, i) => pg.text(c2[i], 115, l, 5.5, { gray: true }));
-  pg.text(c2[0], 125, inv.vehicleNo ?? "", 8, { bold: true });
-  pg.text(c2[1], 125, ist(when, true), 8, { bold: true });
-  pg.text(c2[2], 125, "No", 8, { bold: true });
-  pg.text(c2[3], 125, fit(inv.staff?.name ?? "", 8, right0 - c2[3], true), 8, { bold: true });
-  pg.line(M, 131, right0, 131, 0.5, true);
-
-  if (e) {
-    if (hasQr) pg.qr(R - QR, 84, QR);
-    else ["QR code could not", "be drawn here:", "use Print."].forEach((t, i) => pg.text(R - QR, 118 + i * 8, t, 6, { gray: true }));
-    const row = (label: string, val: string, y: number) => {
-      pg.text(M, y, label, 5.5, { gray: true });
-      pg.text(M + 38, y, fit(val, 6, right0 - M - 38, true), 6, { bold: true });
-    };
-    row("IRN", e.irn, 141);
-    row("ACK NO", [e.ackNo, e.ackDate].filter(Boolean).join("   "), 150);
-    if (e.ewb) {
-      row("E-WAY BILL", [e.ewb.no, e.ewb.date].filter(Boolean).join("   "), 159);
-      if (e.ewb.validUpto) row("VALID UPTO", e.ewb.validUpto, 168);
-    }
-    pg.line(M, 172, R, 172, 0.5, true);
+  // Details strip
+  pg.fill(M, 82, R - M, 48);
+  const cx = [M + 8, M + 100, M + 205, M + 290];
+  const lab = (t: string, x: number, y: number) => pg.text(x, y, t, 5.5, { gray: true });
+  const val = (t: string, x: number, y: number, w: number) => pg.text(x, y, fit(t, 8, w, true), 8, { bold: true });
+  lab("INVOICE DATE", cx[0], 92); val(ist(when, false), cx[0], 102, 85);
+  lab("PLACE OF SUPPLY", cx[1], 92); val(`${pos}${stateName ? ` - ${stateName}` : ""}`, cx[1], 102, 98);
+  lab("REVERSE CHARGE", cx[2], 92); val("No", cx[2], 102, 80);
+  lab("REP", cx[3], 92); val(inv.staff?.name ?? "", cx[3], 102, R - cx[3] - 6);
+  lab("VEHICLE NO", cx[0], 114); val(inv.vehicleNo ?? "", cx[0], 124, 85);
+  lab("DATE & TIME OF SUPPLY", cx[1], 114); val(ist(when, true), cx[1], 124, 98);
+  if (e?.ewb) {
+    lab("E-WAY BILL NO", cx[2], 114); val(e.ewb.no, cx[2], 124, 80);
+    lab(e.ewb.validUpto ? "VALID UPTO" : "E-WAY BILL DATE", cx[3], 114); val(e.ewb.validUpto || e.ewb.date, cx[3], 124, R - cx[3] - 6);
   }
 
-  [M, M + 185].forEach((x, i) => {
-    pg.text(x, 139 + d, i === 0 ? "BILLED TO" : "SHIPPED TO", 5.5, { gray: true });
-    const nm = i === 0 ? o.name : ship.name;
-    pg.text(x, 149 + d, fit(nm, 9, 170, true), 9, { bold: true });
-    wrap(i === 0 ? addr : ship.addr, 7, 170, 2).forEach((ln, k) => pg.text(x, 158 + d + k * 8, ln, 7));
-    if (o.gstNumber) pg.text(x, 176 + d, `GSTIN: ${o.gstNumber}`, 7, { bold: true });
+  // Billed to / shipped to: tinted cards with a black bar on the left
+  const cw = (R - M - 12) / 2;
+  [M, M + cw + 12].forEach((x, i) => {
+    pg.fill(x, 138, cw, 52);
+    pg.fill(x, 138, 2, 52, true);
+    pg.text(x + 8, 147, i === 0 ? "BILLED TO" : "SHIPPED TO", 5.5, { gray: true });
+    pg.text(x + 8, 156, fit(i === 0 ? o.name : ship.name, 9, cw - 14, true), 9, { bold: true });
+    wrap(i === 0 ? addr : ship.addr, 7, cw - 14, 2).forEach((ln, k) => pg.text(x + 8, 165 + k * 8, ln, 7));
+    if (o.gstNumber) pg.text(x + 8, 184, `GSTIN: ${o.gstNumber}`, 7, { bold: true });
   });
-  pg.line(M, 184 + d, R, 184 + d, 0.5, true);
 
-  // table header
-  pg.line(M, 192 + d, R, 192 + d, 1.2);
-  const y = 200 + d;
-  pg.text(M, y, "#", 6, { bold: true });
-  pg.text(M + 12, y, "DESCRIPTION", 6, { bold: true });
-  pg.text(M + 132, y, "HSN", 6, { bold: true });
-  const right: [string, number][] = [["PKNG", 186], ["M.R.P", 216], ["QTY", 240], ["FREE", 260], ["RATE", 294], ["GST%", 318], ["AMOUNT", R - M]];
-  right.forEach(([l, x]) => pg.text(M + x, y, l, 6, { bold: true, align: "right" }));
-  pg.line(M, 205 + d, R, 205 + d, 1.2);
+  // Table header: tint between two heavy rules
+  pg.fill(M, 198, R - M, 14);
+  pg.line(M, 198, R, 198, 1.2);
+  pg.line(M, 212, R, 212, 1.2);
+  const y = 207;
+  pg.text(M + 3, y, "#", 6, { bold: true });
+  pg.text(M + 14, y, "DESCRIPTION", 6, { bold: true });
+  pg.text(M + 124, y, "HSN", 6, { bold: true });
+  COLS.forEach(([l, x]) => pg.text(M + x, y, l, 6, { bold: true, align: "right" }));
 }
+
+// Right edges of the number columns, measured from the left margin; AMOUNT ends at the right margin.
+const COLS: [string, number][] = [["PKNG", 178], ["M.R.P", 206], ["QTY", 232], ["FREE", 252], ["RATE", 284], ["GST%", 306], ["AMOUNT", R - M - 3]];
 
 function lines(pg: PdfPage, v: View, from: number, to: number) {
   v.rows.slice(from, to).forEach((r, i) => {
-    const y = 217 + (v.einv ? IRN_SHIFT : 0) + i * ROW_H;
-    pg.text(M, y, String(r.n), 7, { gray: true });
-    pg.text(M + 12, y, fit(r.name, 7.5, 114, true), 7.5, { bold: true });
-    pg.text(M + 132, y, r.hsn, 7);
-    pg.text(M + 186, y, r.pk, 7, { align: "right" });
-    pg.text(M + 216, y, f2(r.mrp), 7, { align: "right" });
-    pg.text(M + 240, y, String(r.qty), 7, { align: "right" });
-    pg.text(M + 260, y, "0", 7, { align: "right" });
-    pg.text(M + 294, y, f2(r.rate), 7, { align: "right" });
-    pg.text(M + 318, y, String(r.gst), 7, { align: "right" });
-    pg.text(R, y, f2(r.amt), 7.5, { bold: true, align: "right" });
+    const y = TABLE_Y + i * ROW_H;
+    pg.text(M + 3, y, String(r.n), 7, { gray: true });
+    pg.text(M + 14, y, fit(r.name, 7.5, 106, true), 7.5, { bold: true });
+    pg.text(M + 124, y, r.hsn, 7);
+    const cells = [r.pk, inr2(r.mrp), inrInt(r.qty), "0", inr2(r.rate), String(r.gst)];
+    cells.forEach((t, k) => pg.text(M + COLS[k][1], y, t, 7, { align: "right" }));
+    pg.text(R - 3, y, inr2(r.amt), 7.5, { bold: true, align: "right" });
     pg.line(M, y + 5, R, y + 5, 0.3, true);
   });
 }
 
-function footer(pg: PdfPage, v: View) {
-  const { intra, slabs, sumTax, half, subTotal, discount, round, net, rows, sumQty, mrpValue } = v;
-  pg.line(M, 450, R, 450, 1.5);
-  const cx = intra ? [M, M + 28, M + 78, M + 108, M + 156, M + 186] : [M, M + 28, M + 78, M + 108];
+function footer(pg: PdfPage, v: View, hasQr: boolean) {
+  const { intra, slabs, sumTax, half, subTotal, discount, round, net, rows, sumQty, mrpValue, einv: e } = v;
+  const { top } = footerGeometry(v);
+  pg.line(M, top, R, top, 1.5);
+
+  // GST summary: boxed, figures under their headings
+  const bw = 225;
+  const cx = intra ? [M + 4, M + 66, M + 98, M + 150, M + 178, M + 221] : [M + 4, M + 66, M + 98, M + 150];
   const heads = intra ? ["GST %", "SALE VAL", "SGST %", "SGST AMT", "CGST %", "CGST AMT"] : ["GST %", "SALE VAL", "IGST %", "IGST AMT"];
-  heads.forEach((h, i) => pg.text(cx[i], 459, h, 5.5, { bold: true, gray: true }));
-  pg.line(M, 462, M + 225, 462, 0.4, true);
+  const bh = 12 + 10 * slabs.length + 3;
+  pg.fill(M, top + 8, bw, 12);
+  pg.rect(M, top + 8, bw, bh, 0.4);
+  heads.forEach((h, i) => pg.text(cx[i], top + 16, h, 5.5, { bold: true, gray: true, align: i === 0 ? "left" : "right" }));
   slabs.forEach((x, k) => {
     const vals = intra
-      ? [`${x.rate}.0`, f2(x.saleVal), String(x.rate / 2), f2(x.half), String(x.rate / 2), f2(x.tax - x.half)]
-      : [`${x.rate}.0`, f2(x.saleVal), String(x.rate), f2(x.tax)];
-    vals.forEach((t, i) => pg.text(cx[i], 471 + k * 9, t, 7));
+      ? [`${x.rate}.0`, inr2(x.saleVal), String(x.rate / 2), inr2(x.half), String(x.rate / 2), inr2(x.tax - x.half)]
+      : [`${x.rate}.0`, inr2(x.saleVal), String(x.rate), inr2(x.tax)];
+    vals.forEach((t, i) => pg.text(cx[i], top + 30 + k * 10, t, 7, { align: i === 0 ? "left" : "right" }));
   });
-  const dy = Math.max(0, slabs.length - 1) * 9;
-  pg.text(M, 487 + dy, `TOT ITEMS: ${rows.length}   TOT QTY: ${sumQty}   MRP VALUE: ${f2(mrpValue)}`, 6.5, { bold: true });
-  pg.text(M, 503 + dy, "TERMS", 5.5, { gray: true });
-  pg.text(M, 512 + dy, "Goods once sold will not be returned.", 7);
+  let ly = top + 8 + bh + 10;
+  pg.text(M, ly, `TOT ITEMS: ${rows.length}   TOT QTY: ${inrInt(sumQty)}   MRP VALUE: ${inr2(mrpValue)}`, 6.5, { bold: true });
+  ly += 4;
+  pg.fill(M, ly, bw, 26);
+  pg.text(M + 6, ly + 8, "AMOUNT IN WORDS", 5.5, { gray: true });
+  wrap(rupeesInWords(net), 7.5, bw - 12, 2, true).forEach((t, i) => pg.text(M + 6, ly + 17 + i * 8, t, 7.5, { bold: true }));
 
-  const L = M + 240;
+  // Totals column
+  const L = M + 244;
   const tl = (label: string, val: string, y: number) => { pg.text(L, y, label, 7); pg.text(R, y, val, 7, { align: "right" }); };
-  let y = 459;
-  tl("SUB TOTAL", f2(subTotal), y); y += 9;
-  if (intra) { tl("SGST AMT", f2(half), y); y += 9; tl("CGST AMT", f2(sumTax - half), y); y += 9; }
-  else { tl("IGST AMT", f2(sumTax), y); y += 9; }
-  if (discount > 0) { tl("LESS: DISCOUNT", `-${f2(discount)}`, y); y += 9; }
-  tl("ROUND OFF", f2(round), y);
-  pg.rect(L, 508, R - L, 24, 1.2);
-  pg.text(L + 6, 523, "NET AMT", 6.5, { bold: true });
-  pg.text(R - 6, 524, `Rs ${f2(net)}`, 12.5, { bold: true, align: "right" });
-  pg.text(R, 546, "For VARASIDHI ENTERPRISES", 7.5, { bold: true, align: "right" });
-  pg.line(L, 565, R, 565, 0.5, true);
-  pg.text(R, 573, "AUTHORISED SIGNATORY", 5.5, { align: "right", gray: true });
+  let y = top + 16;
+  tl("SUB TOTAL", inr2(subTotal), y); y += 9;
+  if (intra) { tl("SGST AMT", inr2(half), y); y += 9; tl("CGST AMT", inr2(sumTax - half), y); y += 9; }
+  else { tl("IGST AMT", inr2(sumTax), y); y += 9; }
+  if (discount > 0) { tl("LESS: DISCOUNT", `-${inr2(discount)}`, y); y += 9; }
+  tl("ROUND OFF", inr2(round), y);
+  // NET AMT: black outline, no fill (a solid block smudges on mono printers).
+  pg.rect(L, y + 6, R - L, 28, 1.2);
+  pg.text(L + 6, y + 15, "NET AMT", 6.5, { bold: true });
+  pg.text(R - 6, y + 29, `Rs ${inr2(net)}`, 12, { bold: true, align: "right" });
+
+  // Footer row: e-invoice details, QR code and terms on the left; signature on the right
+  pg.line(M, FOOT_TOP, R, FOOT_TOP, 0.4, true);
+  const fy = FOOT_TOP + 11;
+  if (e) {
+    pg.text(M, fy, "IRN", 5.5, { gray: true });
+    chop(e.irn, 6.5, 168, true).slice(0, 3).forEach((t, i) => pg.text(M, fy + 8 + i * 8, t, 6.5, { bold: true }));
+    pg.text(M, fy + 33, "ACK NO", 5.5, { gray: true });
+    pg.text(M + 28, fy + 33, [e.ackNo, e.ackDate].filter(Boolean).join("   "), 6.5, { bold: true });
+  }
+  pg.text(M, FOOT_TOP + FOOT_H - 3, "TERMS", 5.5, { gray: true });
+  pg.text(M + 22, FOOT_TOP + FOOT_H - 3, "Goods once sold will not be returned.", 6.5);
+  if (e && hasQr) pg.qr(M + 190, FOOT_TOP + 5, QR);
+  pg.text(R, FOOT_TOP + 20, "For VARASIDHI ENTERPRISES", 7.5, { bold: true, align: "right" });
+  pg.line(R - 110, FOOT_TOP + 50, R, FOOT_TOP + 50, 0.4, true);
+  pg.text(R, FOOT_TOP + 58, "AUTHORISED SIGNATORY", 5.5, { align: "right", gray: true });
 }
 
 function buildPages(v: View, hasQr: boolean): PdfPage[] {
-  const pages: PdfPage[] = [];
+  const cap = footerGeometry(v).cap;
+  const spans: [number, number][] = [];
   const total = v.rows.length;
-  const lastCap = v.einv ? ROWS_WITH_IRN : ROWS_FIRST;
   let from = 0;
   for (;;) {
-    const pg = new PdfPage();
-    header(pg, v, true, hasQr);
     const left = total - from;
-    const last = left <= lastCap;
+    const last = left <= cap;
     // An earlier page keeps at least one line back, so the last page is never empty.
-    const to = from + (last ? left : Math.min(ROWS_FIRST, left - 1));
-    lines(pg, v, from, to);
+    const to = from + (last ? left : Math.min(ROWS_FULL, left - 1));
+    spans.push([from, to]);
     from = to;
-    pages.push(pg);
     if (last) break;
   }
-  // Pages can be saved and sent one by one, so each says which it is.
-  if (pages.length > 1) pages.forEach((pg, i) => pg.text(R, 58, `PAGE ${i + 1} OF ${pages.length}`, 6, { bold: true, align: "right" }));
-  const end = pages[pages.length - 1];
-  footer(end, v);
+  const pages = spans.map(([a, b], i) => {
+    const pg = new PdfPage();
+    header(pg, v, i + 1, spans.length);
+    lines(pg, v, a, b);
+    return pg;
+  });
+  footer(pages[pages.length - 1], v, hasQr);
+  if (v.einv && !hasQr) pages[pages.length - 1].text(M + 190, FOOT_TOP + 30, "QR code could not be drawn here: use Print.", 5.5, { gray: true });
   return pages;
 }
 
