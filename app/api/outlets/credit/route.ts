@@ -91,9 +91,9 @@ export async function GET(req: Request) {
       };
     });
 
-    // Field agents see their own outlets only — surface the longest-overdue ones first so
-    // collection effort goes where it's most needed. Admin/stock keep the alphabetical order.
-    if (user.role === "agent") {
+    // Stock incharge and field agents work this list to collect, so the longest-overdue
+    // outlets come first. Admin keeps the alphabetical order.
+    if (user.role !== "admin") {
       body.sort((a, b) => (b.oldestInvoiceDays ?? -Infinity) - (a.oldestInvoiceDays ?? -Infinity));
     }
 

@@ -70,7 +70,7 @@ export default function OutletsInCreditView({ user }: { user: AuthUser }) {
 
   const q = search.trim().toLowerCase();
   // One line per open credit invoice, never clubbed into one line per outlet (oldest invoice first within
-  // an outlet, outlets alphabetical as the server returns them).
+  // an outlet, outlets by highest days of credit as the server returns them).
   const filtered = (rows ?? [])
     .filter((r) => {
       if (agentFilter === UNASSIGNED) return !r.agentId;
