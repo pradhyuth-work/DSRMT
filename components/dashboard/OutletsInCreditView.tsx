@@ -5,10 +5,10 @@ import { ChevronDown, ChevronRight, HandCoins, Loader2, Search } from "lucide-re
 import type { AuthUser, OutletCreditDTO } from "@/lib/types";
 import { formatMoney, round2 } from "@/lib/money";
 import { api } from "./api-client";
-import { Alert, DaysOutstandingBadge, EmptyState, Modal, PAGE_SIZE, Pagination, usePagination } from "./ui";
+import { Alert, DaysOutstandingBadge, EmptyState, Modal, PAGE_SIZE, Pagination, formatDate, usePagination } from "./ui";
 import { Combobox } from "./Combobox";
 import { CollectPaymentForm } from "./payment-form";
-import { OpenInvoicesBreakdown, LedgerTable } from "./OutletLedgers";
+import { LedgerTable } from "./OutletLedgers";
 
 const UNASSIGNED = "__unassigned__";
 
@@ -69,12 +69,16 @@ export default function OutletsInCreditView({ user }: { user: AuthUser }) {
   }, [rows, canCollect]);
 
   const q = search.trim().toLowerCase();
-  const filtered = (rows ?? []).filter((r) => {
-    if (q && !r.outletName.toLowerCase().includes(q) && !r.phone.includes(q)) return false;
-    if (agentFilter === UNASSIGNED) return !r.agentId;
-    if (agentFilter) return r.agentId === agentFilter;
-    return true;
-  });
+  // One line per open credit invoice, never clubbed into one line per outlet (oldest invoice first within
+  // an outlet, outlets alphabetical as the server returns them).
+  const filtered = (rows ?? [])
+    .filter((r) => {
+      if (agentFilter === UNASSIGNED) return !r.agentId;
+      if (agentFilter) return r.agentId === agentFilter;
+      return true;
+    })
+    .flatMap((r) => r.openInvoices.map((inv) => ({ outlet: r, inv })))
+    .filter(({ outlet: r, inv }) => !q || r.outletName.toLowerCase().includes(q) || r.phone.includes(q) || (inv.invoiceNumber ?? "").toLowerCase().includes(q));
   const page = usePagination(filtered);
 
   return (
@@ -87,7 +91,7 @@ export default function OutletsInCreditView({ user }: { user: AuthUser }) {
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <input
             className="input pl-9"
-            placeholder="Search outlets by name or phone…"
+            placeholder="Search by outlet, phone or invoice no…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -146,40 +150,44 @@ export default function OutletsInCreditView({ user }: { user: AuthUser }) {
                   <th className="th w-8" />
                   <th className="th">Outlet</th>
                   <th className="th">Route</th>
-                  <th className="th text-right">Total Billed</th>
-                  <th className="th text-right">Total Paid</th>
+                  <th className="th">Invoice</th>
+                  <th className="th">Date</th>
+                  <th className="th text-right">Invoice Amount</th>
+                  <th className="th text-right">Paid</th>
                   <th className="th text-right">Balance</th>
                   <th className="th text-right">Days of Credit</th>
                   {canCollect && <th className="th text-right">Action</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {page.pageItems.map((r) => {
-                  const isOpen = expanded === r.outletId;
+                {page.pageItems.map(({ outlet: r, inv }) => {
+                  const rowKey = inv.id;
+                  const isOpen = expanded === rowKey;
+                  const total = inv.totalAmount ?? inv.balanceDue;
                   return (
-                    <Fragment key={r.outletId}>
+                    <Fragment key={rowKey}>
                       <tr className="hover:bg-secondary">
                         <td className="td">
                           <button
-                            onClick={() => setExpanded(isOpen ? null : r.outletId)}
+                            onClick={() => setExpanded(isOpen ? null : rowKey)}
                             className="rounded p-1 text-muted-foreground hover:bg-secondary"
-                            aria-label={isOpen ? "Hide ledger" : "Show ledger"}
+                            aria-label={isOpen ? "Hide ledger" : "Show outlet ledger"}
                           >
                             {isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                           </button>
                         </td>
                         <td className="td">
                           <p className="font-medium">{r.outletName}</p>
-                          <p className="text-xs text-muted-foreground">
-                            {r.phone} · {r.openInvoices.length} open invoice{r.openInvoices.length === 1 ? "" : "s"}
-                          </p>
+                          <p className="text-xs text-muted-foreground">{r.phone}</p>
                         </td>
                         <td className="td text-muted-foreground">{r.routeName ?? "—"}</td>
-                        <td className="td text-right tabular-nums">{formatMoney(r.totalBilled)}</td>
-                        <td className="td text-right tabular-nums text-success-foreground">{formatMoney(r.totalPaid)}</td>
-                        <td className="td text-right font-semibold tabular-nums text-warning-foreground">{formatMoney(r.balance)}</td>
+                        <td className="td font-medium">{inv.invoiceNumber ?? "Unbilled"}</td>
+                        <td className="td text-muted-foreground">{formatDate(inv.createdAt)}</td>
+                        <td className="td text-right tabular-nums">{formatMoney(total)}</td>
+                        <td className="td text-right tabular-nums text-success-foreground">{formatMoney(round2(total - inv.balanceDue))}</td>
+                        <td className="td text-right font-semibold tabular-nums text-warning-foreground">{formatMoney(inv.balanceDue)}</td>
                         <td className="td text-right">
-                          {r.oldestInvoiceDays !== null ? <DaysOutstandingBadge days={r.oldestInvoiceDays} /> : <span className="text-muted-foreground">—</span>}
+                          <DaysOutstandingBadge days={inv.daysOutstanding} />
                         </td>
                         {canCollect && (
                           <td className="td text-right">
@@ -198,8 +206,7 @@ export default function OutletsInCreditView({ user }: { user: AuthUser }) {
                       </tr>
                       {isOpen && (
                         <tr>
-                          <td colSpan={canCollect ? 8 : 7} className="space-y-3 bg-secondary px-4 py-3">
-                            <OpenInvoicesBreakdown ledger={r} />
+                          <td colSpan={canCollect ? 10 : 9} className="space-y-3 bg-secondary px-4 py-3">
                             <LedgerTable ledger={r} />
                           </td>
                         </tr>
@@ -212,7 +219,7 @@ export default function OutletsInCreditView({ user }: { user: AuthUser }) {
           </div>
         )}
         {rows && filtered.length === 0 && (
-          <EmptyState>{rows.length === 0 ? "No outlets currently have an outstanding balance." : "No outlets match your search."}</EmptyState>
+          <EmptyState>{rows.length === 0 ? "No outlets currently have an outstanding balance." : "No credit invoices match your search."}</EmptyState>
         )}
         <Pagination page={page.page} totalPages={page.totalPages} totalItems={page.totalItems} pageSize={PAGE_SIZE} onPageChange={page.setPage} />
       </div>

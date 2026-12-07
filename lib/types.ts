@@ -167,7 +167,7 @@ export interface OutletBalanceDTO {
   adjustmentTotal?: number;
   /** Age of the single oldest open invoice, in days — null when there's nothing outstanding. */
   oldestInvoiceDays: number | null;
-  openInvoices: { id: string; invoiceNumber: string | null; balanceDue: number; createdAt: string; daysOutstanding: number }[];
+  openInvoices: { id: string; invoiceNumber: string | null; balanceDue: number; createdAt: string; daysOutstanding: number; /** Full invoice amount; only the credit list fills it. */ totalAmount?: number }[];
 }
 
 /** One row of the admin+stock "who owes money" list — OutletBalanceDTO plus just enough to

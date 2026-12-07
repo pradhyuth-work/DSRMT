@@ -83,6 +83,7 @@ export async function GET(req: Request) {
           id: i.id,
           invoiceNumber: i.invoiceNumber,
           balanceDue: i.balanceDue,
+          totalAmount: i.totalAmount,
           createdAt: i.createdAt.toISOString(),
           daysOutstanding: daysOutstanding(i.createdAt),
         })),
