@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
-import { AlertTriangle, Ban, ClipboardList, Download, FileCheck, Loader2, Minus, Pencil, Plus, Search, Trash2, Truck, X } from "lucide-react";
+import { AlertTriangle, Ban, ChevronRight, ClipboardList, Download, FileCheck, Loader2, Minus, Pencil, Plus, Search, Trash2, Truck, X } from "lucide-react";
 import type { AuthUser, FulfilmentStatus, OrderDTO, OutletDTO } from "@/lib/types";
 import { formatMoney, round2, splitOrderGst } from "@/lib/money";
 import { lineAmount } from "@/lib/gst";
@@ -332,8 +332,10 @@ export default function OrdersView({
                       onClick={() => setViewingOutlet({ name: o.outletName, outlet: outlet ?? null })}
                       aria-label={`View details of ${o.outletName}`}
                     >
-                      <span className="min-w-0 break-words">{o.outletName}</span>
+                      <span className="min-w-0 break-words underline decoration-dotted decoration-2 underline-offset-4">{o.outletName}</span>
+                      <ChevronRight className="h-5 w-5 shrink-0 text-accent" aria-hidden />
                     </button>
+                    <p className="text-[11px] font-medium text-accent">Tap the outlet name for details</p>
                     <p className="text-xs text-muted-foreground">
                       {formatDate(o.createdAt)}
                       {user.role !== "agent" && <> · by {o.staffName}</>}
