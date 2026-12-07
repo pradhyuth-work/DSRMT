@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
-import { AlertTriangle, Ban, ChevronRight, ClipboardList, Download, FileCheck, Loader2, Minus, Pencil, Plus, Search, Trash2, Truck, X } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, Ban, ClipboardList, Download, FileCheck, Loader2, Minus, Pencil, Plus, Search, Trash2, Truck, X } from "lucide-react";
 import type { AuthUser, FulfilmentStatus, OrderDTO, OutletDTO } from "@/lib/types";
 import { formatMoney, round2, splitOrderGst } from "@/lib/money";
 import { lineAmount } from "@/lib/gst";
@@ -328,14 +328,13 @@ export default function OrdersView({
                     )}
                     <button
                       type="button"
-                      className="focus-ring mt-0.5 inline-flex max-w-full items-center gap-2 border border-input bg-secondary px-3 py-2 text-left font-[family-name:var(--app-font-display)] text-[26px] font-semibold uppercase leading-none tracking-[.04em] transition active:scale-[.97] hover:border-accent"
+                      className="focus-ring mt-0.5 inline-flex max-w-full items-center gap-1.5 text-left font-[family-name:var(--app-font-display)] text-[26px] font-semibold uppercase leading-none tracking-[.04em] transition active:scale-[.97]"
                       onClick={() => setViewingOutlet({ name: o.outletName, outlet: outlet ?? null })}
                       aria-label={`View details of ${o.outletName}`}
                     >
-                      <span className="min-w-0 break-words underline decoration-dotted decoration-2 underline-offset-4">{o.outletName}</span>
-                      <ChevronRight className="h-5 w-5 shrink-0 text-accent" aria-hidden />
+                      <span className="min-w-0 break-words">{o.outletName}</span>
+                      <ArrowUpRight className="h-6 w-6 shrink-0 text-accent" aria-hidden />
                     </button>
-                    <p className="text-[11px] font-medium text-accent">Tap the outlet name for details</p>
                     <p className="text-xs text-muted-foreground">
                       {formatDate(o.createdAt)}
                       {user.role !== "agent" && <> · by {o.staffName}</>}
