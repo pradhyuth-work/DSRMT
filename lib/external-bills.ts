@@ -96,8 +96,11 @@ export async function processExternalBills(input: ExternalBillUploadInput, userI
       return;
     }
     const taxMode: TaxMode = "MRP";
-    const t = computeLine(taxMode, r.rate, r.qty, product.gstRate, product.mrp)!;
-    if (product.mrp && r.rate > product.mrp) warnings.add(`${product.name}: Rate ${r.rate} is above its MRP ${product.mrp} (e.g. row ${rowNum})`);
+    // As in Target: Rate is the price BEFORE tax; GST is worked on the MRP (Rule 31D) and added on top.
+    // Line value = Rate x Qty + GST. (computeLine's own gross assumes a tax-inclusive price, so it is replaced.)
+    const base = computeLine(taxMode, r.rate, r.qty, product.gstRate, product.mrp)!;
+    const t = { ...base, gross: round2(r.rate * r.qty + base.tax) };
+    if (product.mrp && t.gross / r.qty > product.mrp + 0.005) warnings.add(`${product.name}: Rate ${r.rate} plus GST comes to ${round2(t.gross / r.qty)} a pack, above its MRP ${product.mrp} (e.g. row ${rowNum})`);
 
     let bill = bills.get(invoiceNumber);
     if (!bill) {
@@ -122,7 +125,7 @@ export async function processExternalBills(input: ExternalBillUploadInput, userI
     date: b.date,
     buyer: b.buyer,
     lines: b.items.length,
-    total: Math.round(b.items.reduce((s, l) => s + l.gross, 0)),
+    total: round2(b.items.reduce((s, l) => s + l.gross, 0)),
     taxable: round2(b.items.reduce((s, l) => s + l.taxable, 0)),
     tax: round2(b.items.reduce((s, l) => s + l.taxAmt, 0)),
     status: exists.has(b.invoiceNumber) ? ("exists" as const) : ("new" as const),
@@ -141,7 +144,7 @@ export async function processExternalBills(input: ExternalBillUploadInput, userI
       await tx.externalBill.create({
         data: {
           invoiceNumber: b.invoiceNumber, series: b.series, billDate: new Date(`${b.date}T12:00:00+05:30`), buyer: b.buyer,
-          totalAmount: Math.round(b.items.reduce((s, l) => s + l.gross, 0)), batchId, createdById: userId,
+          totalAmount: round2(b.items.reduce((s, l) => s + l.gross, 0)), batchId, createdById: userId,
           items: { create: b.items },
         },
       });

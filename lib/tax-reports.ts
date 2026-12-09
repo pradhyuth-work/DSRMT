@@ -32,7 +32,7 @@ function externalAsInvoice(b: Prisma.ExternalBillGetPayload<{ include: { items: 
     placeOfSupply: "29", fulfilmentStatus: "DISPATCHED", einvExportedAt: null, uploaded: true,
     outlet: { name: b.buyer, gstNumber: null },
     items: b.items.map((it) => ({
-      id: it.id, unitPrice: it.rate, quantity: it.quantity, gstRate: it.gstRate, mrp: it.mrp, hsnCode: it.hsnCode, taxable: it.taxable, taxAmt: it.taxAmt, product: it.product,
+      id: it.id, unitPrice: it.rate, subtotal: it.gross, quantity: it.quantity, gstRate: it.gstRate, mrp: it.mrp, hsnCode: it.hsnCode, taxable: it.taxable, taxAmt: it.taxAmt, product: it.product,
     })),
   } as unknown as TaxInvoice;
 }
@@ -96,7 +96,8 @@ export function linesOf(invoices: TaxInvoice[]): { lines: Line[]; incomplete: st
       const sp = splitTax(t.tax, pos);
       lines.push({
         inv, name: it.product.name, hsn: (it.hsnCode ?? it.product.hsnCode ?? "").trim(), uqc: it.product.uqc, qty: it.quantity,
-        mrp: it.mrp ?? it.product.mrp, price: it.unitPrice, rate, taxable: t.taxable, tax: t.tax, ...sp, total: round2(t.taxable + t.tax), pos, gstin,
+        mrp: it.mrp ?? it.product.mrp, price: it.unitPrice, rate, taxable: t.taxable, tax: t.tax, ...sp, // An uploaded bill carries its real line value (Rate x Qty + GST); the others keep taxable + tax.
+        total: inv.uploaded ? round2(it.subtotal) : round2(t.taxable + t.tax), pos, gstin,
       });
     }
   }

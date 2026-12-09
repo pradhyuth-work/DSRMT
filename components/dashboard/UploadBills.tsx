@@ -127,7 +127,7 @@ export default function UploadBills({ products }: { products: ProductDTO[] }) {
 
   return (
     <div className="space-y-4">
-      <PageHead title="Upload bills" sub="For bills made elsewhere. All B2C on MRP GST, with HSN, MRP and GST rate taken from Products. They show only here and in the Tax reports; stock, balances and the rest of the app never see them." />
+      <PageHead title="Upload bills" sub="For bills made elsewhere. All B2C on MRP GST as in Target: Rate is the price before GST, GST is worked on the MRP and added on top. HSN, MRP and GST rate come from Products. They show only here and in the Tax reports; stock, balances and the rest of the app never see them." />
       {msg && <Alert kind={msg.kind}>{msg.text}</Alert>}
 
       <div className="card space-y-4 p-6">
