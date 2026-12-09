@@ -3,6 +3,8 @@ import { STATES } from "@/lib/gst";
 import { irpDocNumber } from "@/lib/invoice-series";
 import { round2 } from "@/lib/money";
 import { zip } from "@/lib/xlsx";
+import { itcPng } from "@/lib/itc-image";
+import { SELLER } from "@/lib/seller";
 import { istDay, linesOf, loadMonth, purchaseRegisterTable, purchaseSummaryTable, salesRegisterTable, type Line, type TaxInvoice } from "@/lib/tax-reports";
 
 /**
@@ -34,7 +36,7 @@ function hsnRows(lines: Line[]) {
   ]);
 }
 
-export async function buildGstPack(month: string): Promise<Uint8Array> {
+export async function buildGstPack(month: string, origin: string): Promise<Uint8Array> {
   const { live, cancelled } = await loadMonth(month);
   const { lines, incomplete } = linesOf(live);
   const b2b = lines.filter((l) => l.gstin);
@@ -84,6 +86,9 @@ export async function buildGstPack(month: string): Promise<Uint8Array> {
     ["hsn(B2B).csv", toCsv(hsnHeader, hsnRows(b2b))], ["hsn(B2C).csv", toCsv(hsnHeader, hsnRows(b2c))],
     ["sales-register.csv", toCsv(reg.header, reg.rows)], ["gstr3b-itc.csv", gstr3b], ["purchase-register.csv", toCsv(pur.header, pur.rows)],
   ].map(([name, text]) => ({ name, data: enc.encode(text) }));
-  if (incomplete.length > 0) files.push({ name: "notes.txt", data: enc.encode(`Left out of the files (fix the product, then download again):\r\n${incomplete.join("\r\n")}\r\n`) });
+  // The ITC picture (same figures as gstr3b-itc.csv). If it can't be drawn the rest of the pack still downloads.
+  const problems = [...incomplete.map((x) => `Left out of the files (no MRP): ${x}`)];
+  try { files.push({ name: `ITC-${month}.png`, data: await itcPng(month, itc, SELLER.legalName, origin) }); } catch { problems.push("The ITC picture could not be drawn this time: the figures are in gstr3b-itc.csv"); }
+  if (problems.length > 0) files.push({ name: "notes.txt", data: enc.encode(`${problems.join("\r\n")}\r\n`) });
   return zip(files);
 }

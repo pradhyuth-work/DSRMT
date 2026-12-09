@@ -10,7 +10,7 @@ export async function GET(req: Request) {
   try {
     await authorize(req, ["admin"]);
     const month = new URL(req.url).searchParams.get("month") ?? "";
-    const bytes = await buildGstPack(month);
+    const bytes = await buildGstPack(month, new URL(req.url).origin);
     return new Response(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, {
       headers: { "Content-Type": "application/zip", "Content-Disposition": `attachment; filename="GST-pack-${month}.zip"` },
     });

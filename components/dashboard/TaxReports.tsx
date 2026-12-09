@@ -45,7 +45,7 @@ export default function TaxReports() {
       <div className="card flex flex-wrap items-center justify-between gap-3 p-6">
         <div className="min-w-0 flex-1">
           <h3 className="text-xl font-semibold">GST pack for {month || "the month"}</h3>
-          <p className="mt-1 text-sm text-muted-foreground">One ZIP for the return: b2b, b2cs, docs, hsn(B2B), hsn(B2C), sales register, and the ITC / GSTR-3B figures with the purchase register.</p>
+          <p className="mt-1 text-sm text-muted-foreground">One ZIP for the return: b2b, b2cs, docs, hsn(B2B), hsn(B2C), sales register, the ITC picture (PNG), and the ITC / GSTR-3B figures with the purchase register.</p>
         </div>
         <button type="button" className="btn btn-primary h-11 text-sm" disabled={!month || busy !== null} onClick={() => void run("pack", async () => { await api.taxPackDownload(month); })}>
           {busy === "pack" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />} Download GST pack (ZIP)
