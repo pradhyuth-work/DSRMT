@@ -263,11 +263,12 @@ async function downloadInvoiceImage(orderId: string): Promise<void> {
   }
 }
 
-/** Prints the A5 invoice for a bill made in the app from a hidden frame inside the app's own window,
+/** Fetches a print page (HTML) with the bearer token and prints it from a hidden frame inside the app's own window,
  * so no browser tab or window opens -- the print dialog comes up right over the app. */
-async function printInvoice(orderId: string): Promise<void> {
+async function printFromUrl(url: string, init: RequestInit = {}): Promise<void> {
   const token = getToken();
-  const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}/print`, { headers: token ? { Authorization: `Bearer ${token}` } : {}, cache: "no-store" });
+  const headers: Record<string, string> = { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...((init.headers as Record<string, string> | undefined) ?? {}) };
+  const res = await fetch(url, { ...init, headers, cache: "no-store" });
   if (!res.ok) {
     const data: unknown = await res.json().catch(() => null);
     throw new ApiRequestError((data as ApiError | null)?.error ?? `Request failed (${res.status})`);
@@ -282,10 +283,10 @@ async function printInvoice(orderId: string): Promise<void> {
     frame.onload = () => {
       const win = frame.contentWindow;
       if (!win) { frame.remove(); reject(new ApiRequestError("Could not open the print view")); return; }
-      // Let the logo and QR code finish loading before the page is printed.
+      // Let the logo and QR codes finish loading before the page is printed.
       const imgs = Array.from(win.document.images).filter((i) => !i.complete);
       const ready = Promise.all(imgs.map((i) => new Promise<void>((r) => { i.onload = i.onerror = () => r(); })));
-      void Promise.race([ready, new Promise((r) => setTimeout(r, 3000))]).then(() => {
+      void Promise.race([ready, new Promise((r) => setTimeout(r, 8000))]).then(() => {
         win.addEventListener("afterprint", cleanup, { once: true });
         setTimeout(cleanup, 5 * 60_000); // safety net if afterprint never fires
         win.focus();
@@ -298,8 +299,16 @@ async function printInvoice(orderId: string): Promise<void> {
   });
 }
 
+/** Prints the A5 invoice for a bill made in the app. */
+const printInvoice = (orderId: string) => printFromUrl(`/api/orders/${encodeURIComponent(orderId)}/print`);
+
+/** Prints many invoices at once, two A5 invoices to each A4 sheet (cut in half afterwards). */
+const printInvoices = (orderIds: string[]) =>
+  printFromUrl("/api/orders/print-all", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: orderIds }) });
+
 export const api = {
   printInvoice,
+  printInvoices,
   downloadInvoicePdf,
   downloadInvoiceImage,
   login: (input: LoginInput) => post<LoginResponse>("/api/auth/login", input),

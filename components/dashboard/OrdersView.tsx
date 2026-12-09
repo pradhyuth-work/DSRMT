@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
-import { AlertTriangle, ArrowUpRight, Ban, ClipboardList, Download, FileCheck, Loader2, Minus, Pencil, Plus, Search, Trash2, Truck, X } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, Ban, ClipboardList, Download, FileCheck, Loader2, Minus, Pencil, Plus, Printer, Search, Trash2, Truck, X } from "lucide-react";
 import type { AuthUser, FulfilmentStatus, OrderDTO, OutletDTO } from "@/lib/types";
 import { formatMoney, round2, splitOrderGst } from "@/lib/money";
 import { lineAmount } from "@/lib/gst";
@@ -100,6 +100,20 @@ export default function OrdersView({
   // Billing mode (the GST invoice desk) is admin-only; stock still logs bills made outside the app.
   const canBillInApp = user.role === "admin";
   const canDispatch = user.role === "admin" || user.role === "stock";
+
+  // Print all: every in-app GST invoice in the list now shown (same tab, agent, date and search), oldest bill first.
+  const [printing, setPrinting] = useState(false);
+  const printable = useMemo(
+    () => orders.filter((o) => o.invoiceNumber && !o.billedOutside && o.fulfilmentStatus !== "CANCELLED" && o.fulfilmentStatus !== "PENDING")
+      .sort((a, b) => (a.billedAt ?? "").localeCompare(b.billedAt ?? "")),
+    [orders],
+  );
+  async function printAll() {
+    setPrinting(true);
+    try { await api.printInvoices(printable.map((o) => o.id)); }
+    catch (e) { setMessage({ kind: "error", text: e instanceof Error ? e.message : "Could not print" }); }
+    setPrinting(false);
+  }
 
   // When looking at the billed queue, group by the outlet's field agent so stock/admin can
   // hand over everything a route needs in one dispatch instead of one click per order. Only
@@ -275,6 +289,12 @@ export default function OrdersView({
             <button type="button" className="btn btn-secondary shrink-0" onClick={() => setShowBilledSummary(true)}>
               <ClipboardList className="h-4 w-4" />
               Billed summary
+            </button>
+          )}
+          {canBillInApp && printable.length > 0 && (
+            <button type="button" className="btn btn-secondary shrink-0" disabled={printing} onClick={() => void printAll()} title="Print every invoice shown, two A5 to an A4 sheet">
+              {printing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Printer className="h-4 w-4" />}
+              Print all ({printable.length})
             </button>
           )}
           <button type="button" className="btn btn-secondary shrink-0" disabled={downloading || orders.length === 0} onClick={() => void downloadCsv()}>
