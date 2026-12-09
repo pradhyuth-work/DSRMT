@@ -39,12 +39,17 @@ export async function GET(req: Request) {
   try {
     await authorize(req, ["admin"]);
     const month = new URL(req.url).searchParams.get("month") ?? "";
+    // No month = every upload, so nothing uploaded in the past is ever out of sight.
     const rows = await prisma.externalBill.findMany({
-      where: { billDate: monthRange(month) },
-      include: { _count: { select: { items: true } } },
-      orderBy: [{ billDate: "asc" }, { createdAt: "asc" }],
+      where: month ? { billDate: monthRange(month) } : {},
+      include: { items: { include: { product: { select: { name: true } } }, orderBy: { id: "asc" } } },
+      orderBy: [{ billDate: "desc" }, { createdAt: "desc" }],
     });
-    const bills: ExternalBillDTO[] = rows.map((b) => ({ id: b.id, invoiceNumber: b.invoiceNumber, date: istDay(b.billDate), buyer: b.buyer, lines: b._count.items, total: b.totalAmount }));
+    const bills: ExternalBillDTO[] = rows.map((b) => ({
+      id: b.id, invoiceNumber: b.invoiceNumber, date: istDay(b.billDate), buyer: b.buyer, lines: b.items.length, total: b.totalAmount,
+      uploadedOn: istDay(b.createdAt), batchId: b.batchId,
+      items: b.items.map((i) => ({ product: i.product.name, hsn: i.hsnCode ?? "", qty: i.quantity, rate: i.rate, mrp: i.mrp, gstRate: i.gstRate, taxable: i.taxable, tax: i.taxAmt, gross: i.gross })),
+    }));
     return NextResponse.json({ bills });
   } catch (err) {
     return errorResponse(err);

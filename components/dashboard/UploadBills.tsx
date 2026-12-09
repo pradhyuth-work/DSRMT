@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { Loader2, Trash2, Upload } from "lucide-react";
 import type { ExternalBillCsvRow, ExternalBillDTO, ExternalBillUploadResult, ProductDTO } from "@/lib/types";
 import { formatMoney } from "@/lib/money";
@@ -73,9 +73,14 @@ export default function UploadBills({ products }: { products: ProductDTO[] }) {
   const [msg, setMsg] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [month, setMonth] = useState(thisMonth());
   const [saved, setSaved] = useState<ExternalBillDTO[]>([]);
+  const [q, setQ] = useState("");
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [total, setTotal] = useState(0);
 
   const loadSaved = () => api.listExternalBills(month).then((r) => setSaved(r.bills)).catch(() => setSaved([]));
   useEffect(() => { void loadSaved(); }, [month]);
+  useEffect(() => { void api.listExternalBills("").then((r) => setTotal(r.bills.length)).catch(() => setTotal(0)); }, [saved]);
+  const shown = saved.filter((b) => !q || `${b.invoiceNumber} ${b.buyer}`.toLowerCase().includes(q.toLowerCase()));
 
   async function onFile(f: File | undefined) {
     setResult(null); setProblems([]); setMsg(null); setAliases({});
@@ -199,20 +204,35 @@ export default function UploadBills({ products }: { products: ProductDTO[] }) {
       )}
 
       <div className="card space-y-3 p-6">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <h3 className="text-lg font-semibold">Uploaded bills</h3>
-          <div className="w-full sm:w-56"><label className="label" htmlFor="ub-month">Month</label><input id="ub-month" type="month" className="input" value={month} onChange={(e) => setMonth(e.target.value)} /></div>
+        <h3 className="text-lg font-semibold">Uploaded bills</h3>
+        <p className="text-sm text-muted-foreground">Every bill you have uploaded, so you can always check what went into the tax reports. Tap a bill to see its lines.</p>
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="w-full sm:w-48"><label className="label" htmlFor="ub-month">Month</label><input id="ub-month" type="month" className="input" value={month} onChange={(e) => setMonth(e.target.value)} /></div>
+          <button type="button" className="btn btn-secondary h-10 text-sm" onClick={() => setMonth("")}>All months</button>
+          <div className="w-full sm:w-56"><label className="label" htmlFor="ub-q">Search bill no or buyer</label><input id="ub-q" className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="e.g. MLB 10" /></div>
         </div>
-        {saved.length === 0 ? <p className="text-sm text-muted-foreground">Nothing uploaded for this month.</p> : (
-          <div className="max-h-96 overflow-auto"><table className="w-full min-w-max text-xs">
-            <thead><tr>{["Bill", "Date", "Buyer", "Lines", "Value", ""].map((h) => <th key={h} className="border-b border-border px-2 py-1 text-left font-semibold">{h}</th>)}</tr></thead>
-            <tbody>{saved.map((b) => (
-              <tr key={b.id}>
-                <td className="border-b border-border/50 px-2 py-1">{b.invoiceNumber}</td><td className="border-b border-border/50 px-2 py-1">{dmy(b.date)}</td>
-                <td className="border-b border-border/50 px-2 py-1">{b.buyer}</td><td className="border-b border-border/50 px-2 py-1">{b.lines}</td>
-                <td className="border-b border-border/50 px-2 py-1 tabular-nums">{b.total.toFixed(2)}</td>
-                <td className="border-b border-border/50 px-2 py-1"><button type="button" className="focus-ring text-muted-foreground hover:text-foreground" aria-label={`Remove ${b.invoiceNumber}`} onClick={() => void remove(b)}><Trash2 className="h-4 w-4" /></button></td>
-              </tr>))}</tbody>
+        <div className="text-sm text-muted-foreground">{shown.length} bill{shown.length === 1 ? "" : "s"} shown · {formatMoney(shown.reduce((s, b) => s + b.total, 0))} · {total} uploaded in total</div>
+        {shown.length === 0 ? <p className="text-sm text-muted-foreground">{total ? "No uploaded bill matches this month or search." : "Nothing uploaded yet."}</p> : (
+          <div className="max-h-[32rem] overflow-auto"><table className="w-full min-w-max text-xs">
+            <thead><tr>{["Bill", "Date", "Buyer", "Lines", "Value", "Uploaded", ""].map((h) => <th key={h} className="border-b border-border px-2 py-1 text-left font-semibold">{h}</th>)}</tr></thead>
+            <tbody>{shown.map((b) => (
+              <Fragment key={b.id}>
+                <tr className="cursor-pointer" onClick={() => setOpenId(openId === b.id ? null : b.id)}>
+                  <td className="border-b border-border/50 px-2 py-1">{openId === b.id ? "▾" : "▸"} {b.invoiceNumber}</td><td className="border-b border-border/50 px-2 py-1">{dmy(b.date)}</td>
+                  <td className="border-b border-border/50 px-2 py-1">{b.buyer}</td><td className="border-b border-border/50 px-2 py-1">{b.lines}</td>
+                  <td className="border-b border-border/50 px-2 py-1 tabular-nums">{b.total.toFixed(2)}</td><td className="border-b border-border/50 px-2 py-1">{dmy(b.uploadedOn)}</td>
+                  <td className="border-b border-border/50 px-2 py-1"><button type="button" className="focus-ring text-muted-foreground hover:text-foreground" aria-label={`Remove ${b.invoiceNumber}`} onClick={(e) => { e.stopPropagation(); void remove(b); }}><Trash2 className="h-4 w-4" /></button></td>
+                </tr>
+                {openId === b.id && (
+                  <tr><td colSpan={7} className="border-b border-border/50 bg-muted/30 px-2 py-2">
+                    <table className="w-full min-w-max text-xs">
+                      <thead><tr>{["Product", "HSN", "Qty", "Rate", "MRP", "GST %", "Taxable", "GST", "Line total"].map((h) => <th key={h} className="px-2 py-1 text-left font-semibold">{h}</th>)}</tr></thead>
+                      <tbody>{b.items.map((l, i) => <tr key={i}><td className="px-2 py-1">{l.product}</td><td className="px-2 py-1">{l.hsn}</td><td className="px-2 py-1">{l.qty}</td><td className="px-2 py-1 tabular-nums">{l.rate.toFixed(2)}</td><td className="px-2 py-1 tabular-nums">{l.mrp?.toFixed(2) ?? ""}</td><td className="px-2 py-1">{l.gstRate}</td><td className="px-2 py-1 tabular-nums">{l.taxable.toFixed(2)}</td><td className="px-2 py-1 tabular-nums">{l.tax.toFixed(2)}</td><td className="px-2 py-1 tabular-nums">{l.gross.toFixed(2)}</td></tr>)}</tbody>
+                    </table>
+                    <div className="mt-1 text-[11px] text-muted-foreground">B2C · place of supply Karnataka (29) · MRP GST · upload {b.batchId}</div>
+                  </td></tr>
+                )}
+              </Fragment>))}</tbody>
           </table></div>
         )}
       </div>

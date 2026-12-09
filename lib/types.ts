@@ -1065,4 +1065,8 @@ export interface ExternalBillDTO {
   buyer: string;
   lines: number;
   total: number;
+  /** Day it was uploaded (yyyy-mm-dd, India time) and the upload it came with. */
+  uploadedOn: string;
+  batchId: string;
+  items: { product: string; hsn: string; qty: number; rate: number; mrp: number | null; gstRate: number; taxable: number; tax: number; gross: number }[];
 }
