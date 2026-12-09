@@ -127,10 +127,10 @@ export default function UploadBills({ products }: { products: ProductDTO[] }) {
       <div className="card space-y-4 p-6">
         <div>
           <div className="label">CSV file</div>
-          <p className="mb-2 text-xs text-muted-foreground">Columns: BillDate, Series, NUMBER, Buyer, Product, Rate, Qty. Rows with the same Series and NUMBER are one bill. A blank BillDate means the same date as the row above. Extra columns are ignored. The template lists every product name exactly as DSRMT has it in column L: copy names from there into Product.</p>
+          <p className="mb-2 text-xs text-muted-foreground">Columns: BillDate, Series, NUMBER, Buyer, Product, Rate, Qty. Rows with the same Series and NUMBER are one bill. A blank BillDate means the same date as the row above. Extra columns are ignored. The Excel template has a Product dropdown fed by every DSRMT product name (column L): fill it in, then Save As CSV and upload that.</p>
           <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden" onChange={(e) => void onFile(e.target.files?.[0])} />
           <button type="button" className="btn btn-secondary h-10 text-sm" onClick={() => fileRef.current?.click()}><Upload className="h-4 w-4" /> {fileName || "Choose CSV file"}</button>
-          <button type="button" className="btn btn-secondary ml-2 h-10 text-sm" onClick={() => void api.downloadExternalBillsTemplate().catch((e) => setMsg({ kind: "error", text: e instanceof Error ? e.message : "Could not download" }))}><Download className="h-4 w-4" /> Download template</button>
+          <button type="button" className="btn btn-secondary ml-2 h-10 text-sm" onClick={() => void api.downloadExternalBillsTemplate().catch((e) => setMsg({ kind: "error", text: e instanceof Error ? e.message : "Could not download" }))}><Download className="h-4 w-4" /> Download Excel template</button>
           {rows.length > 0 && <span className="ml-3 text-sm text-muted-foreground">{rows.length} rows read</span>}
         </div>
 

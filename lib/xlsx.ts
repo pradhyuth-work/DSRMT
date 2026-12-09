@@ -34,6 +34,8 @@ export interface Sheet {
   colWidths: Map<number, number>;
   /** Rows above and columns left of this cell stay put while scrolling, e.g. "D4". */
   freeze?: string;
+  /** Dropdown lists: cells in `sqref` (e.g. "E2:E2001") only accept values from the range in `formula` (e.g. "$L$2:$L$40"). */
+  validations?: { sqref: string; formula: string }[];
 }
 
 export function colLetter(n: number): string {
@@ -134,6 +136,9 @@ function sheetXml(sheet: Sheet): string {
     (cols ? `<cols>${cols}</cols>` : "") +
     `<sheetData>${body}</sheetData>` +
     (sheet.merges.length ? `<mergeCells count="${sheet.merges.length}">${sheet.merges.map((m) => `<mergeCell ref="${m}"/>`).join("")}</mergeCells>` : "") +
+    (sheet.validations?.length
+      ? `<dataValidations count="${sheet.validations.length}">${sheet.validations.map((v) => `<dataValidation type="list" allowBlank="1" showErrorMessage="1" errorTitle="Product not in DSRMT" error="Pick a product from the list (column L)." sqref="${v.sqref}"><formula1>${esc(v.formula)}</formula1></dataValidation>`).join("")}</dataValidations>`
+      : "") +
     `</worksheet>`
   );
 }
