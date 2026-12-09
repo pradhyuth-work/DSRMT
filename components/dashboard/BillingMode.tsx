@@ -6,6 +6,7 @@ import type { AuthUser, EInvoiceListDTO, InvoiceSeriesDTO, OrderDTO, ProductDTO 
 import { formatMoney, round2 } from "@/lib/money";
 import { api } from "./api-client";
 import { Alert, EmptyState, Modal, formatDate } from "./ui";
+import { Combobox } from "./Combobox";
 import { EinvoicePanel } from "./EinvoicePanel";
 import { IrnPanel, irnActive, irnFor, irnLabel } from "./IrnPanel";
 import { EditOrderForm } from "./OrdersView";
@@ -280,6 +281,30 @@ function PendingList({ queue, data, gsp, nextLabel, onRefresh }: {
   );
 }
 
+
+/** Field-agent filter for the billing lists: which agent's outlets to show ("" = all). */
+function useAgentFilter(data: DashboardData) {
+  const [agentId, setAgentId] = useState("");
+  const options = useMemo(() => {
+    const byId = new Map<string, string>();
+    for (const o of data.outlets) if (o.agentId) byId.set(o.agentId, o.agentName ?? o.agentId);
+    return [...byId.entries()].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
+  }, [data.outlets]);
+  const outletAgent = useMemo(() => new Map(data.outlets.map((o) => [o.id, o.agentId])), [data.outlets]);
+  const matches = (o: OrderDTO) => !agentId || outletAgent.get(o.outletId) === agentId;
+  return { agentId, setAgentId, options, matches };
+}
+
+function AgentFilter({ agentId, setAgentId, options }: { agentId: string; setAgentId: (v: string) => void; options: { value: string; label: string }[] }) {
+  if (options.length === 0) return null;
+  return (
+    <div className="flex justify-end">
+      <Combobox className="w-full sm:w-56" value={agentId} onChange={setAgentId} ariaLabel="Filter by field agent" placeholder="All field agents"
+        options={[{ value: "", label: "All field agents" }, ...options]} />
+    </div>
+  );
+}
+
 /* ------------------------------------------------------------------ desk */
 
 function Desk({
@@ -288,9 +313,11 @@ function Desk({
   data: DashboardData; user: AuthUser; series: InvoiceSeriesDTO | null; focusOrderId: string | null; onRefresh: () => Promise<void>;
   onDone: (text: string, kind?: "success" | "error") => Promise<void>; onError: (text: string) => void;
 }) {
+  const af = useAgentFilter(data);
   const queue = useMemo(
-    () => data.orders.filter((o) => o.fulfilmentStatus === "PENDING").sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
-    [data.orders],
+    () => data.orders.filter((o) => o.fulfilmentStatus === "PENDING" && af.matches(o)).sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data.orders, af.agentId, data.outlets],
   );
   const [selId, setSelId] = useState<string | null>(focusOrderId);
   const order = queue.find((o) => o.id === selId) ?? queue[0] ?? null;
@@ -374,8 +401,9 @@ function Desk({
   // Keep the pending list mounted (same key, same parent) so its "Just billed" results stay after the last order goes.
   if (queue.length === 0) return (
     <div className="space-y-4">
+      <AgentFilter agentId={af.agentId} setAgentId={af.setAgentId} options={af.options} />
       <PendingList key="pending" queue={queue} data={data} gsp={gsp} nextLabel={nextLabel} onRefresh={onRefresh} />
-      <EmptyState>No orders waiting to be billed.</EmptyState>
+      <EmptyState>{af.agentId ? "No orders waiting to be billed for this field agent." : "No orders waiting to be billed."}</EmptyState>
     </div>
   );
   const canEdit = user.role === "admin";
@@ -394,6 +422,7 @@ function Desk({
         { label: "Value", value: formatMoney(queue.reduce((x, o) => x + o.totalAmount, 0)) },
         { label: "Next invoice", value: nextLabel ?? "Not set", accent: true },
       ]} />
+      <AgentFilter agentId={af.agentId} setAgentId={af.setAgentId} options={af.options} />
       <PendingList key="pending" queue={queue} data={data} gsp={gsp} nextLabel={nextLabel} onRefresh={onRefresh} />
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_320px] 2xl:grid-cols-[320px_minmax(0,1fr)_320px]">
       {/* queue — one detailed card per order, like the order cards in Operations */}
@@ -532,9 +561,11 @@ function Desk({
 /* -------------------------------------------------------------- invoices */
 
 function Invoices({ data, series, isAdmin, onDone }: { data: DashboardData; series: InvoiceSeriesDTO | null; isAdmin: boolean; onDone: (text: string) => Promise<void> }) {
+  const af = useAgentFilter(data);
   const list = useMemo(
-    () => data.orders.filter((o) => o.invoiceNumber && (o.fulfilmentStatus !== "PENDING")).sort((a, b) => (b.billedAt ?? "").localeCompare(a.billedAt ?? "")),
-    [data.orders],
+    () => data.orders.filter((o) => o.invoiceNumber && (o.fulfilmentStatus !== "PENDING") && af.matches(o)).sort((a, b) => (b.billedAt ?? "").localeCompare(a.billedAt ?? "")),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data.orders, af.agentId, data.outlets],
   );
   const [selId, setSelId] = useState<string | null>(null);
   const [page, setPage] = useState(0);
@@ -645,9 +676,10 @@ function Invoices({ data, series, isAdmin, onDone }: { data: DashboardData; seri
         { label: "Bills listed", value: list.length },
       ]} />
 
+      <AgentFilter agentId={af.agentId} setAgentId={(v) => { af.setAgentId(v); setPage(0); setSelId(null); }} options={af.options} />
       {dlErr && <Alert kind="error">{dlErr}</Alert>}
       <div id="invoice-list" className="card min-w-0 scroll-mt-20">
-        {list.length === 0 ? <EmptyState>No invoices yet.</EmptyState> : (
+        {list.length === 0 ? <EmptyState>{af.agentId ? "No invoices for this field agent." : "No invoices yet."}</EmptyState> : (
           <div className="divide-y divide-border">
             <div className="hidden grid-cols-[1fr_2fr_1fr_1.2fr_auto] gap-2 px-4 py-2 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground xl:grid"><div>Invoice</div><div>Outlet</div><div className="text-right">Amount</div><div className="pl-4">Status</div><div className="w-[270px]">Actions</div></div>
             {shown.map((o) => {
