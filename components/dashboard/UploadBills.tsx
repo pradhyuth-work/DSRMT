@@ -216,6 +216,7 @@ export default function UploadBills({ products }: { products: ProductDTO[] }) {
         <div className="flex flex-wrap items-end gap-3">
           <div className="w-full sm:w-48"><label className="label" htmlFor="ub-month">Month</label><input id="ub-month" type="month" className="input" value={month} onChange={(e) => setMonth(e.target.value)} /></div>
           <button type="button" className="btn btn-secondary h-10 text-sm" onClick={() => setMonth("")}>All months</button>
+          <button type="button" className="btn btn-secondary h-10 text-sm" disabled={total === 0} onClick={() => void api.downloadExternalBillsSummary(month).catch((e) => setMsg({ kind: "error", text: e instanceof Error ? e.message : "Could not download" }))}><Download className="h-4 w-4" /> Product-wise summary (Excel)</button>
           <div className="w-full sm:w-56"><label className="label" htmlFor="ub-q">Search bill no or buyer</label><input id="ub-q" className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="e.g. MLB 10" /></div>
         </div>
         <div className="text-sm text-muted-foreground">{shown.length} bill{shown.length === 1 ? "" : "s"} shown · {formatMoney(shown.reduce((s, b) => s + b.total, 0))} · {total} uploaded in total</div>

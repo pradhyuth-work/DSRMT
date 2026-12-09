@@ -413,6 +413,7 @@ export const api = {
   uploadExternalBills: (input: ExternalBillUploadInput) => post<ExternalBillUploadResult>("/api/external-bills", input),
   listExternalBills: (month: string) => request<{ bills: ExternalBillDTO[] }>(`/api/external-bills${month ? `?month=${enc(month)}` : ""}`),
   downloadExternalBillsTemplate: () => downloadFile("/api/external-bills/template", "upload-bills-template.xlsx"),
+  downloadExternalBillsSummary: (month: string) => downloadFile(`/api/external-bills/summary?month=${enc(month)}`, `uploaded-sales-by-product-${month || "all"}.xlsx`),
   deleteExternalBill: (id: string) => request<{ ok: true }>(`/api/external-bills/${enc(id)}`, { method: "DELETE" }),
   taxPackDownload: (month: string) => downloadFile(`/api/tax/pack?month=${enc(month)}`, `GST-pack-${month}.zip`),
   taxReportDownload: (type: string, month: string) => downloadFile(`/api/tax/report?type=${enc(type)}&month=${enc(month)}`, `${type}-${month}`),
