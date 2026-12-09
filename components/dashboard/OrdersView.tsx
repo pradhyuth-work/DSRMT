@@ -101,10 +101,10 @@ export default function OrdersView({
   const canBillInApp = user.role === "admin";
   const canDispatch = user.role === "admin" || user.role === "stock";
 
-  // Print all: every in-app GST invoice in the list now shown (same tab, agent, date and search), oldest bill first.
+  // Print all: every order still in Billed status (not yet dispatched) with an in-app GST invoice, within the list now shown (agent, date, search), oldest bill first.
   const [printing, setPrinting] = useState(false);
   const printable = useMemo(
-    () => orders.filter((o) => o.invoiceNumber && !o.billedOutside && o.fulfilmentStatus !== "CANCELLED" && o.fulfilmentStatus !== "PENDING")
+    () => orders.filter((o) => o.invoiceNumber && !o.billedOutside && o.fulfilmentStatus === "BILLED")
       .sort((a, b) => (a.billedAt ?? "").localeCompare(b.billedAt ?? "")),
     [orders],
   );
