@@ -5,7 +5,7 @@ import { round2 } from "@/lib/money";
 import { zip } from "@/lib/xlsx";
 import { itcPng } from "@/lib/itc-image";
 import { SELLER } from "@/lib/seller";
-import { istDay, linesOf, loadMonth, purchaseRegisterTable, purchaseSummaryTable, salesRegisterTable, type Line, type TaxInvoice } from "@/lib/tax-reports";
+import { istDay, linesOf, loadMonth, purchaseRegisterTable, purchaseSummaryTable, type Line, type TaxInvoice } from "@/lib/tax-reports";
 
 /**
  * The month's GST submission pack, one ZIP: b2b, b2cs, docs, hsn(B2B), hsn(B2C) in the GSTR-1 offline-tool
@@ -36,6 +36,55 @@ function hsnRows(lines: Line[]) {
     ls[0].hsn, "", UQC[ls[0].uqc] ?? ls[0].uqc, sum(ls.map((l) => l.qty)), sum(ls.map((l) => l.taxable + l.igst + l.cgst + l.sgst)), sum(ls.map((l) => l.taxable)),
     sum(ls.map((l) => l.igst)), sum(ls.map((l) => l.cgst)), sum(ls.map((l) => l.sgst)), 0, ls[0].rate,
   ]);
+}
+
+const SLABS = [5, 18, 40] as const;
+const n2 = (n: number) => (n === 0 ? "0.00" : String(round2(n)));
+
+/**
+ * The sales register in Target's "Sales Register (With Tax Breakup)" text layout: tab separated, one line per
+ * invoice, taxable / SGST / CGST in the 5%, 18% and 40% slabs, round off, net amount, terms and how it was paid.
+ */
+function salesRegisterTxt(month: string, lines: Line[]): { name: string; text: string; notes: string[] } {
+  const [y, m] = month.split("-").map(Number);
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const dmy = (d: number) => `${String(d).padStart(2, "0")}-${String(m).padStart(2, "0")}-${y}`;
+  const notes: string[] = [];
+  const invoices = group(lines, (l) => l.inv.id).sort((a, b) => {
+    const [ia, ib] = [a[0].inv, b[0].inv];
+    return istDay(ia.billedAt!).localeCompare(istDay(ib.billedAt!)) || seriesOf(docNo(ia)).localeCompare(seriesOf(docNo(ib))) || numOf(ia.invoiceNumber!) - numOf(ib.invoiceNumber!);
+  });
+  const sums = new Array(16).fill(0) as number[]; // 5%: taxable sgst cgst | 18% | 40% | round off | net | cash card upi sret others
+  const out: string[] = [
+    "VARASIDHI ENTERPRISES\t",
+    `Sales Register (With Tax Breakup) From ${dmy(1)} To ${dmy(last)}\t`,
+    "",
+    "INV DATE\tINV NO\tCUSTOMER NAME\tGSTIN\tTAXABLE VALUE\tSGST 2.5%\tCGST 2.5%\tTAXABLE VALUE\tSGST 9%\tCGST 9%\tTAXABLE VALUE\tSGST 20%\tCGST 20%\tROUND OFF\tNET AMOUNT\tTERMS\tCASH\tCARD\tUPI\tSRET/REF\tOTHERS\t",
+    "\t\t\t\tGST 5.0%\t\t\tGST 18%\t\t\tGST 40%\t\t\t\t\t\t\t\t\t\t\t",
+    "",
+  ];
+  for (const ls of invoices) {
+    const inv = ls[0].inv;
+    const cols: number[] = [];
+    for (const rate of SLABS) {
+      const sl = ls.filter((l) => l.rate === rate);
+      cols.push(sum(sl.map((l) => l.taxable)), sum(sl.map((l) => l.sgst)), sum(sl.map((l) => l.cgst)));
+    }
+    const other = ls.filter((l) => !SLABS.includes(l.rate as 5 | 18 | 40));
+    if (other.length) notes.push(`${inv.invoiceNumber}: ${[...new Set(other.map((l) => l.rate))].join("/")}% is not a slab in the register layout (5, 18, 40): left out of that line`);
+    if (ls.some((l) => l.igst)) notes.push(`${inv.invoiceNumber}: IGST is not a column in the register layout`);
+    const exact = sum(ls.map((l) => l.taxable + l.tax));
+    const net = inv.totalAmount;
+    const cash = inv.uploaded || (inv.paidAmount ?? 0) >= net - 0.5;
+    const row = [...cols, round2(net - exact), net, cash ? net : 0, 0, 0, 0, cash ? 0 : net];
+    row.forEach((v, i) => (sums[i] += v));
+    out.push([
+      istDay(inv.billedAt!).split("-").reverse().join("-"), inv.invoiceNumber, inv.outlet.name, ls[0].gstin,
+      ...cols.map(n2), n2(row[9]), String(net), cash ? "Cash" : "Credit", ...row.slice(11).map(n2),
+    ].join("\t") + "\t");
+  }
+  out.push("", ["", "", "Net Totals", "", ...sums.slice(0, 9).map(n2), n2(sums[9]), String(round2(sums[10])), "", ...sums.slice(11).map(n2)].join("\t") + "\t");
+  return { name: `SL01${String(m).padStart(2, "0")}${String(y).slice(2)}.TXT`, text: out.join("\r\n") + "\r\n", notes };
 }
 
 export async function buildGstPack(month: string, origin: string): Promise<Uint8Array> {
@@ -80,16 +129,16 @@ export async function buildGstPack(month: string, origin: string): Promise<Uint8
     ],
   );
 
-  const reg = salesRegisterTable(live);
+  const reg = salesRegisterTxt(month, lines);
   const pur = await purchaseRegisterTable(month);
   const enc = new TextEncoder();
   const files: { name: string; data: Uint8Array }[] = [
     ["b2b.csv", b2bCsv], ["b2cs.csv", b2csCsv], ["docs.csv", docsCsv],
     ["hsn(B2B).csv", toCsv(hsnHeader, hsnRows(b2b))], ["hsn(B2C).csv", toCsv(hsnHeader, hsnRows(b2c))],
-    ["sales-register.csv", toCsv(reg.header, reg.rows)], ["gstr3b-itc.csv", gstr3b], ["purchase-register.csv", toCsv(pur.header, pur.rows)],
+    [reg.name, reg.text], ["gstr3b-itc.csv", gstr3b], ["purchase-register.csv", toCsv(pur.header, pur.rows)],
   ].map(([name, text]) => ({ name, data: enc.encode(text) }));
   // The ITC picture (same figures as gstr3b-itc.csv). If it can't be drawn the rest of the pack still downloads.
-  const problems = [...incomplete.map((x) => `Left out of the files (no MRP): ${x}`)];
+  const problems = [...incomplete.map((x) => `Left out of the files (no MRP): ${x}`), ...reg.notes];
   try { files.push({ name: `ITC-${month}.png`, data: await itcPng(month, itc, SELLER.legalName, origin) }); } catch { problems.push("The ITC picture could not be drawn this time: the figures are in gstr3b-itc.csv"); }
   if (problems.length > 0) files.push({ name: "notes.txt", data: enc.encode(`${problems.join("\r\n")}\r\n`) });
   return zip(files);

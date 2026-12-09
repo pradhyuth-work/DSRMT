@@ -127,7 +127,7 @@ export default function UploadBills({ products }: { products: ProductDTO[] }) {
 
   return (
     <div className="space-y-4">
-      <PageHead title="Upload bills" sub="For bills made elsewhere. All B2C on MRP GST as in Target: Rate is the price before GST, GST is worked on the MRP and added on top. HSN, MRP and GST rate come from Products. They show only here and in the Tax reports; stock, balances and the rest of the app never see them." />
+      <PageHead title="Upload bills" sub="For bills made elsewhere. All B2C on MRP GST as in Target: Rate × Qty is the taxable value, GST is worked on the MRP and added on top, and the total is rounded to the rupee. HSN, MRP and GST rate come from Products. They show only here and in the Tax reports; stock, balances and the rest of the app never see them." />
       {msg && <Alert kind={msg.kind}>{msg.text}</Alert>}
 
       <div className="card space-y-4 p-6">
@@ -194,12 +194,12 @@ export default function UploadBills({ products }: { products: ProductDTO[] }) {
             Bill total {formatMoney(newBills.reduce((s, b) => s + b.total, 0))} · taxable {formatMoney(newBills.reduce((s, b) => s + b.taxable, 0))} · GST {formatMoney(newBills.reduce((s, b) => s + b.tax, 0))}
           </div>
           <div className="max-h-80 overflow-auto"><table className="w-full min-w-max text-xs">
-            <thead><tr>{["Bill", "Date", "Buyer", "Lines", "Gross (before GST)", "Taxable (on MRP)", "GST", "Bill total", ""].map((h) => <th key={h} className="border-b border-border px-2 py-1 text-left font-semibold">{h}</th>)}</tr></thead>
+            <thead><tr>{["Bill", "Date", "Buyer", "Lines", "Taxable value", "GST", "Bill total", ""].map((h) => <th key={h} className="border-b border-border px-2 py-1 text-left font-semibold">{h}</th>)}</tr></thead>
             <tbody>{result.bills.slice(0, 200).map((b) => (
               <tr key={b.invoiceNumber} className={b.status === "exists" ? "opacity-50" : ""}>
                 <td className="border-b border-border/50 px-2 py-1">{b.invoiceNumber}</td><td className="border-b border-border/50 px-2 py-1">{dmy(b.date)}</td>
                 <td className="border-b border-border/50 px-2 py-1">{b.buyer}</td><td className="border-b border-border/50 px-2 py-1">{b.lines}</td>
-                <td className="border-b border-border/50 px-2 py-1 tabular-nums">{b.gross.toFixed(2)}</td><td className="border-b border-border/50 px-2 py-1 tabular-nums">{b.taxable.toFixed(2)}</td>
+                <td className="border-b border-border/50 px-2 py-1 tabular-nums">{b.taxable.toFixed(2)}</td>
                 <td className="border-b border-border/50 px-2 py-1 tabular-nums">{b.tax.toFixed(2)}</td><td className="border-b border-border/50 px-2 py-1 font-semibold tabular-nums">{b.total.toFixed(2)}</td><td className="border-b border-border/50 px-2 py-1">{b.status === "exists" ? "Already uploaded" : ""}</td>
               </tr>))}</tbody>
           </table></div>
@@ -221,17 +221,17 @@ export default function UploadBills({ products }: { products: ProductDTO[] }) {
         <div className="text-sm text-muted-foreground">{shown.length} bill{shown.length === 1 ? "" : "s"} shown · {formatMoney(shown.reduce((s, b) => s + b.total, 0))} · {total} uploaded in total</div>
         {shown.length === 0 ? <p className="text-sm text-muted-foreground">{total ? "No uploaded bill matches this month or search." : "Nothing uploaded yet."}</p> : (
           <div className="max-h-[32rem] overflow-auto"><table className="w-full min-w-max text-xs">
-            <thead><tr>{["Bill", "Date", "Buyer", "Lines", "Gross (before GST)", "Taxable (on MRP)", "GST", "Bill total", "Uploaded", ""].map((h) => <th key={h} className="border-b border-border px-2 py-1 text-left font-semibold">{h}</th>)}</tr></thead>
+            <thead><tr>{["Bill", "Date", "Buyer", "Lines", "Taxable value", "GST", "Bill total", "Uploaded", ""].map((h) => <th key={h} className="border-b border-border px-2 py-1 text-left font-semibold">{h}</th>)}</tr></thead>
             <tbody>{shown.map((b) => (
               <Fragment key={b.id}>
                 <tr className="cursor-pointer" onClick={() => setOpenId(openId === b.id ? null : b.id)}>
                   <td className="border-b border-border/50 px-2 py-1">{openId === b.id ? "▾" : "▸"} {b.invoiceNumber}</td><td className="border-b border-border/50 px-2 py-1">{dmy(b.date)}</td>
                   <td className="border-b border-border/50 px-2 py-1">{b.buyer}</td><td className="border-b border-border/50 px-2 py-1">{b.lines}</td>
-                  <td className="border-b border-border/50 px-2 py-1 tabular-nums">{b.gross.toFixed(2)}</td><td className="border-b border-border/50 px-2 py-1 tabular-nums">{b.taxable.toFixed(2)}</td><td className="border-b border-border/50 px-2 py-1 tabular-nums">{b.tax.toFixed(2)}</td><td className="border-b border-border/50 px-2 py-1 font-semibold tabular-nums">{b.total.toFixed(2)}</td><td className="border-b border-border/50 px-2 py-1">{dmy(b.uploadedOn)}</td>
+                  <td className="border-b border-border/50 px-2 py-1 tabular-nums">{b.taxable.toFixed(2)}</td><td className="border-b border-border/50 px-2 py-1 tabular-nums">{b.tax.toFixed(2)}</td><td className="border-b border-border/50 px-2 py-1 font-semibold tabular-nums">{b.total.toFixed(2)}</td><td className="border-b border-border/50 px-2 py-1">{dmy(b.uploadedOn)}</td>
                   <td className="border-b border-border/50 px-2 py-1"><button type="button" className="focus-ring text-muted-foreground hover:text-foreground" aria-label={`Remove ${b.invoiceNumber}`} onClick={(e) => { e.stopPropagation(); void remove(b); }}><Trash2 className="h-4 w-4" /></button></td>
                 </tr>
                 {openId === b.id && (
-                  <tr><td colSpan={10} className="border-b border-border/50 bg-muted/30 px-2 py-2">
+                  <tr><td colSpan={9} className="border-b border-border/50 bg-muted/30 px-2 py-2">
                     <table className="w-full min-w-max text-xs">
                       <thead><tr>{["Product", "HSN", "Qty", "Rate", "MRP", "GST %", "Taxable", "GST", "Line total"].map((h) => <th key={h} className="px-2 py-1 text-left font-semibold">{h}</th>)}</tr></thead>
                       <tbody>{b.items.map((l, i) => <tr key={i}><td className="px-2 py-1">{l.product}</td><td className="px-2 py-1">{l.hsn}</td><td className="px-2 py-1">{l.qty}</td><td className="px-2 py-1 tabular-nums">{l.rate.toFixed(2)}</td><td className="px-2 py-1 tabular-nums">{l.mrp?.toFixed(2) ?? ""}</td><td className="px-2 py-1">{l.gstRate}</td><td className="px-2 py-1 tabular-nums">{l.taxable.toFixed(2)}</td><td className="px-2 py-1 tabular-nums">{l.tax.toFixed(2)}</td><td className="px-2 py-1 tabular-nums">{l.gross.toFixed(2)}</td></tr>)}</tbody>

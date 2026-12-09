@@ -85,14 +85,17 @@ export function linesOf(invoices: TaxInvoice[]): { lines: Line[]; incomplete: st
     const pos = /^[0-9]{2}/.test(gstin) ? gstin.slice(0, 2) : inv.placeOfSupply;
     for (const it of inv.items) {
       const rate = it.gstRate ?? it.product.gstRate;
-      const t =
+      // Tax is the snapshot taken at billing (worked on MRP), or worked out now for a line that has none.
+      const base =
         it.taxable != null && it.taxAmt != null
-          ? { taxable: it.taxable, tax: it.taxAmt }
+          ? { tax: it.taxAmt }
           : computeLine(inv.taxMode as TaxMode, it.unitPrice, it.quantity, rate, it.mrp ?? it.product.mrp);
-      if (!t) {
+      if (!base) {
         incomplete.push(`${inv.invoiceNumber}: ${it.product.name} has no MRP`);
         continue;
       }
+      // Taxable value as Target reports it (and as the returns have been filed): what the line is billed at, less its tax.
+      const t = { taxable: round2(it.subtotal - base.tax), tax: base.tax };
       const sp = splitTax(t.tax, pos);
       lines.push({
         inv, name: it.product.name, hsn: (it.hsnCode ?? it.product.hsnCode ?? "").trim(), uqc: it.product.uqc, qty: it.quantity,
