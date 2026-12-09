@@ -1012,3 +1012,59 @@ export interface SettleAgentResponse {
   amount: number;
   balance: number;
 }
+
+/** One row of an uploaded bills CSV (BillDate, Series, NUMBER, Buyer, Product, Rate, Qty). */
+export interface ExternalBillCsvRow {
+  date: string;
+  series: string;
+  number: string;
+  buyer: string;
+  product: string;
+  rate: number;
+  qty: number;
+}
+
+/** How the Rate column is read: the product's own tax option, or one option for the whole file. */
+export type ExternalTaxOption = "PRODUCT" | "MRP" | "INCLUSIVE" | "EXCLUSIVE";
+
+export interface ExternalBillUploadInput {
+  rows: ExternalBillCsvRow[];
+  /** Used for rows whose date is blank and that have no dated row above them. */
+  defaultDate?: string;
+  taxOption: ExternalTaxOption;
+  /** CSV product name (any case) -> product id, picked by hand for names that do not match. */
+  aliases?: Record<string, string>;
+  /** true = check only, save nothing. */
+  dryRun: boolean;
+}
+
+export interface ExternalBillPreviewBill {
+  invoiceNumber: string;
+  date: string;
+  buyer: string;
+  lines: number;
+  total: number;
+  taxable: number;
+  tax: number;
+  /** "new" is saved; "exists" was uploaded before and is skipped. */
+  status: "new" | "exists";
+}
+
+export interface ExternalBillUploadResult {
+  dryRun: boolean;
+  bills: ExternalBillPreviewBill[];
+  /** CSV product names with no matching product: pick one for each before saving. */
+  unmatchedProducts: string[];
+  errors: { row: number; error: string }[];
+  imported: number;
+  skipped: number;
+}
+
+export interface ExternalBillDTO {
+  id: string;
+  invoiceNumber: string;
+  date: string;
+  buyer: string;
+  lines: number;
+  total: number;
+}

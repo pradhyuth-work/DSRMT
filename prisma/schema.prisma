@@ -103,6 +103,7 @@ model Product {
   stockMovements   StockMovement[]
   agentIssueItems  AgentIssueItem[]
   agentSettlements AgentSettlement[]
+  externalBillItems ExternalBillItem[]
 }
 
 /// A route groups outlets and is assigned to at most one field agent — and an agent is
@@ -561,5 +562,51 @@ model PurchaseLine {
   product  Product  @relation(fields: [productId], references: [id])
 
   @@index([purchaseId])
+  @@index([productId])
+}
+
+/// A B2C bill made elsewhere (another billing series, e.g. MLB in Target) and uploaded as CSV only so it
+/// shows in the GSTR reports. It is NOT an Invoice: it never touches stock, outlet balances, payments,
+/// order lists or e-invoicing. buyer is plain text (no Outlet), place of supply is always Karnataka.
+model ExternalBill {
+  id            String   @id @default(cuid())
+  /// Printed number, "<series> <number>" e.g. "MLB 1". Unique across uploads.
+  invoiceNumber String   @unique
+  series        String
+  billDate      DateTime
+  buyer         String
+  totalAmount   Float
+  /// Ties together the bills of one CSV upload.
+  batchId       String
+  createdById   String
+  createdAt     DateTime @default(now())
+
+  items ExternalBillItem[]
+
+  @@index([billDate])
+  @@index([batchId])
+}
+
+model ExternalBillItem {
+  id        String @id @default(cuid())
+  billId    String
+  productId String
+  quantity  Float
+  /// Rate as given in the CSV (per unit, in the tax option below).
+  rate      Float
+  /// MRP | INCLUSIVE | EXCLUSIVE (lib/gst.ts)
+  taxMode   String
+  mrp       Float?
+  hsnCode   String?
+  gstRate   Float
+  /// Line value including tax.
+  gross     Float
+  taxable   Float
+  taxAmt    Float
+
+  bill    ExternalBill @relation(fields: [billId], references: [id], onDelete: Cascade)
+  product Product      @relation(fields: [productId], references: [id])
+
+  @@index([billId])
   @@index([productId])
 }

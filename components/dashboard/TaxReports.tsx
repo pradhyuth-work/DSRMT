@@ -40,7 +40,7 @@ export default function TaxReports() {
       <PageHead title="Tax reports" sub="Ready for your CA or the portal. Pick the month.">
         <div className="w-full sm:w-56"><label className="label" htmlFor="tax-month">Month</label><input id="tax-month" type="month" className="input" value={month} onChange={(e) => setMonth(e.target.value)} /></div>
       </PageHead>
-      <p className="text-xs text-muted-foreground">Sales reports include only invoices made in this app; bills written in Target or the bill book are reported from there. Purchase reports include supplier bills entered with prices under Inwarding.</p>
+      <p className="text-xs text-muted-foreground">Sales reports include invoices made in this app plus bills uploaded under Upload bills (all B2C); other bills written in Target or the bill book are reported from there. Purchase reports include supplier bills entered with prices under Inwarding.</p>
       {err && <Alert kind="error">{err}</Alert>}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {REPORTS.map((r, i) => (

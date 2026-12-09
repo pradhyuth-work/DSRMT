@@ -10,7 +10,8 @@ export const REPORT_TYPES = ["gstr1", "gstr3b", "sales-register", "hsn", "einvoi
 export type ReportType = (typeof REPORT_TYPES)[number];
 
 const include = { outlet: true, items: { include: { product: true }, orderBy: { id: "asc" } } } satisfies Prisma.InvoiceInclude;
-export type TaxInvoice = Prisma.InvoiceGetPayload<{ include: typeof include }>;
+/** `uploaded` marks a bill made elsewhere and uploaded as CSV (ExternalBill): always B2C, Karnataka. */
+export type TaxInvoice = Prisma.InvoiceGetPayload<{ include: typeof include }> & { uploaded?: boolean };
 
 const IST = "Asia/Kolkata";
 export const istDay = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: IST });
@@ -24,7 +25,19 @@ export function monthRange(month: string): { gte: Date; lt: Date } {
   return { gte: new Date(`${month}-01T00:00:00+05:30`), lt: new Date(`${next}-01T00:00:00+05:30`) };
 }
 
-/** Invoices made in the app in the month (cancelled ones are listed apart; they are not reported as sales). */
+/** An uploaded bill dressed as an invoice so every report below treats it like any other B2C bill. */
+function externalAsInvoice(b: Prisma.ExternalBillGetPayload<{ include: { items: { include: { product: true } } } }>): TaxInvoice {
+  return {
+    id: b.id, invoiceNumber: b.invoiceNumber, billedAt: b.billDate, totalAmount: b.totalAmount, taxMode: "INCLUSIVE", posBill: false,
+    placeOfSupply: "29", fulfilmentStatus: "DISPATCHED", einvExportedAt: null, uploaded: true,
+    outlet: { name: b.buyer, gstNumber: null },
+    items: b.items.map((it) => ({
+      id: it.id, unitPrice: it.rate, quantity: it.quantity, gstRate: it.gstRate, mrp: it.mrp, hsnCode: it.hsnCode, taxable: it.taxable, taxAmt: it.taxAmt, product: it.product,
+    })),
+  } as unknown as TaxInvoice;
+}
+
+/** Invoices made in the app in the month, plus bills uploaded from other series (cancelled ones are listed apart; they are not reported as sales). */
 export async function loadMonth(month: string): Promise<{ live: TaxInvoice[]; cancelled: TaxInvoice[] }> {
   const { gte, lt } = monthRange(month);
   const rows = await prisma.invoice.findMany({
@@ -36,7 +49,12 @@ export async function loadMonth(month: string): Promise<{ live: TaxInvoice[]; ca
     where: { billedOutside: false, fulfilmentStatus: "CANCELLED", invoiceNumber: { not: null }, cancelledAt: { gte, lt } },
     include,
   });
-  return { live: rows.filter((r) => r.fulfilmentStatus !== "CANCELLED"), cancelled };
+  const uploaded = (await prisma.externalBill.findMany({
+    where: { billDate: { gte, lt } },
+    include: { items: { include: { product: true }, orderBy: { id: "asc" } } },
+  })).map(externalAsInvoice);
+  const live = [...rows.filter((r) => r.fulfilmentStatus !== "CANCELLED"), ...uploaded].sort((a, b) => a.billedAt!.getTime() - b.billedAt!.getTime());
+  return { live, cancelled };
 }
 
 export interface Line {
@@ -113,11 +131,18 @@ export function gstr1Tables(live: TaxInvoice[], cancelled: TaxInvoice[]): { tabl
   for (const [, ls] of group(lines, (l) => `${l.hsn}|${l.rate}|${l.uqc}`)) {
     hsnRows.push([ls[0].hsn, ls[0].uqc, sum(ls.map((l) => l.qty)), sum(ls.map((l) => l.total)), sum(ls.map((l) => l.taxable)), ls[0].rate, sum(ls.map((l) => l.igst)), sum(ls.map((l) => l.cgst)), sum(ls.map((l) => l.sgst))]);
   }
-  const nums = live.map((i) => i.invoiceNumber!).concat(cancelled.map((i) => i.invoiceNumber!).filter(Boolean));
-  const docRows: Row[] = nums.length ? [["Invoices for outward supply", nums[0], nums[nums.length - 1], nums.length, cancelled.length]] : [];
+  // One row per series (MTR, MLB, ...): numbers in order, cancelled ones counted with their series.
+  const seriesOf = (n: string) => n.replace(/\s*\d+$/, "");
+  const numOf = (n: string) => Number.parseInt(n.slice(seriesOf(n).length), 10) || 0;
+  const all = live.map((i) => i.invoiceNumber!).concat(cancelled.map((i) => i.invoiceNumber!).filter(Boolean));
+  const cancelledNums = new Set(cancelled.map((i) => i.invoiceNumber!));
+  const docRows: Row[] = [...group(all, seriesOf).values()].map((ns) => {
+    const sorted = [...ns].sort((a, b) => numOf(a) - numOf(b));
+    return ["Invoices for outward supply", sorted[0], sorted[sorted.length - 1], sorted.length, sorted.filter((n) => cancelledNums.has(n)).length];
+  });
 
   const notes = [
-    "Covers invoices made in this app (MTR series) only. Bills written in Target or the bill book are reported from there.",
+    "Covers invoices made in this app (MTR series) and bills uploaded from other series (B2C, Karnataka). Other bills written in Target or the bill book are reported from there.",
     "Credit notes: none are issued by the app yet. Invoices cancelled before an IRN are removed, not reported as credit notes.",
     "HSN is as entered per product. If your return needs 6-digit HSN, edit the product's HSN code.",
     ...incomplete.map((x) => `Left out (no tax data): ${x}`),
@@ -152,7 +177,7 @@ export function salesRegisterTable(live: TaxInvoice[]): Table {
     name: "Sales register",
     header: ["Date", "Invoice no", "Outlet", "GSTIN", "Place of supply", "Type", "Tax option", "HSN", "Item", "Qty", "MRP", "Rate", "Taxable", "CGST", "SGST", "IGST", "Line total", "Invoice total"],
     rows: [
-      ...lines.map((l): Row => [istDisplay(l.inv.billedAt!), l.inv.invoiceNumber, l.inv.outlet.name, l.gstin || "", l.pos, l.inv.posBill ? "POS" : "Order", l.inv.taxMode, l.hsn, l.name, l.qty, l.mrp, l.price, l.taxable, l.cgst, l.sgst, l.igst, l.total, l.inv.totalAmount]),
+      ...lines.map((l): Row => [istDisplay(l.inv.billedAt!), l.inv.invoiceNumber, l.inv.outlet.name, l.gstin || "", l.pos, l.inv.uploaded ? "Uploaded" : l.inv.posBill ? "POS" : "Order", l.inv.taxMode, l.hsn, l.name, l.qty, l.mrp, l.price, l.taxable, l.cgst, l.sgst, l.igst, l.total, l.inv.totalAmount]),
       ...incomplete.map((x): Row => [`Left out (no tax data): ${x}`]),
     ],
   };
