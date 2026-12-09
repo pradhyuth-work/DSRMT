@@ -17,7 +17,6 @@ const uploadSchema = z.object({
     rate: z.coerce.number().finite(), qty: z.coerce.number().finite(),
   })).min(1, "The file has no rows").max(5000, "At most 5000 rows per upload"),
   defaultDate: z.string().max(30).optional(),
-  taxOption: z.enum(["PRODUCT", "MRP", "INCLUSIVE", "EXCLUSIVE"]),
   aliases: z.record(z.string(), z.string()).optional(),
   dryRun: z.boolean(),
 });

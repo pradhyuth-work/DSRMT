@@ -1024,14 +1024,10 @@ export interface ExternalBillCsvRow {
   qty: number;
 }
 
-/** How the Rate column is read: the product's own tax option, or one option for the whole file. */
-export type ExternalTaxOption = "PRODUCT" | "MRP" | "INCLUSIVE" | "EXCLUSIVE";
-
 export interface ExternalBillUploadInput {
   rows: ExternalBillCsvRow[];
   /** Used for rows whose date is blank and that have no dated row above them. */
   defaultDate?: string;
-  taxOption: ExternalTaxOption;
   /** CSV product name (any case) -> product id, picked by hand for names that do not match. */
   aliases?: Record<string, string>;
   /** true = check only, save nothing. */
@@ -1056,6 +1052,8 @@ export interface ExternalBillUploadResult {
   /** CSV product names with no matching product: pick one for each before saving. */
   unmatchedProducts: string[];
   errors: { row: number; error: string }[];
+  /** Worth a look but not blocking, e.g. a Rate above the MRP. */
+  warnings: string[];
   imported: number;
   skipped: number;
 }

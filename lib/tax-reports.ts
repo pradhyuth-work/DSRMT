@@ -28,7 +28,7 @@ export function monthRange(month: string): { gte: Date; lt: Date } {
 /** An uploaded bill dressed as an invoice so every report below treats it like any other B2C bill. */
 function externalAsInvoice(b: Prisma.ExternalBillGetPayload<{ include: { items: { include: { product: true } } } }>): TaxInvoice {
   return {
-    id: b.id, invoiceNumber: b.invoiceNumber, billedAt: b.billDate, totalAmount: b.totalAmount, taxMode: "INCLUSIVE", posBill: false,
+    id: b.id, invoiceNumber: b.invoiceNumber, billedAt: b.billDate, totalAmount: b.totalAmount, taxMode: "MRP", posBill: false,
     placeOfSupply: "29", fulfilmentStatus: "DISPATCHED", einvExportedAt: null, uploaded: true,
     outlet: { name: b.buyer, gstNumber: null },
     items: b.items.map((it) => ({

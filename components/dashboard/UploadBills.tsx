@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Loader2, Trash2, Upload } from "lucide-react";
-import type { ExternalBillCsvRow, ExternalBillDTO, ExternalBillUploadResult, ExternalTaxOption, ProductDTO } from "@/lib/types";
+import type { ExternalBillCsvRow, ExternalBillDTO, ExternalBillUploadResult, ProductDTO } from "@/lib/types";
 import { formatMoney } from "@/lib/money";
 import { ApiRequestError, api } from "./api-client";
 import { Alert } from "./ui";
@@ -54,13 +54,6 @@ function rowsFromCsv(text: string): ExternalBillCsvRow[] {
     .filter((r) => r.product !== "" || r.series !== "" || r.number !== "");
 }
 
-const OPTIONS: { id: ExternalTaxOption; label: string }[] = [
-  { id: "PRODUCT", label: "As set on each product (same as normal bills)" },
-  { id: "INCLUSIVE", label: "Price includes GST" },
-  { id: "EXCLUSIVE", label: "Price is before GST" },
-  { id: "MRP", label: "Price includes GST, tax worked on MRP" },
-];
-
 const dmy = (iso: string) => iso.split("-").reverse().join("-");
 const thisMonth = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }).slice(0, 7);
 
@@ -72,7 +65,6 @@ export default function UploadBills({ products }: { products: ProductDTO[] }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [fileName, setFileName] = useState("");
   const [rows, setRows] = useState<ExternalBillCsvRow[]>([]);
-  const [taxOption, setTaxOption] = useState<ExternalTaxOption>("PRODUCT");
   const [defaultDate, setDefaultDate] = useState("");
   const [aliases, setAliases] = useState<Record<string, string>>({});
   const [result, setResult] = useState<ExternalBillUploadResult | null>(null);
@@ -97,7 +89,7 @@ export default function UploadBills({ products }: { products: ProductDTO[] }) {
   async function run(dryRun: boolean) {
     setBusy(dryRun ? "check" : "save"); setMsg(null); setProblems([]);
     try {
-      const res = await api.uploadExternalBills({ rows, taxOption, defaultDate: defaultDate || undefined, aliases, dryRun });
+      const res = await api.uploadExternalBills({ rows, defaultDate: defaultDate || undefined, aliases, dryRun });
       setResult(res);
       setProblems(res.errors);
       if (!dryRun) {
@@ -124,7 +116,7 @@ export default function UploadBills({ products }: { products: ProductDTO[] }) {
 
   return (
     <div className="space-y-4">
-      <PageHead title="Upload bills" sub="For bills made elsewhere (another series). They show in GSTR-1, GSTR-3B, HSN and the sales register as B2C. Stock and balances are not touched." />
+      <PageHead title="Upload bills" sub="For bills made elsewhere. All B2C on MRP GST, with HSN, MRP and GST rate taken from Products. They show only here and in the Tax reports; stock, balances and the rest of the app never see them." />
       {msg && <Alert kind={msg.kind}>{msg.text}</Alert>}
 
       <div className="card space-y-4 p-6">
@@ -137,17 +129,9 @@ export default function UploadBills({ products }: { products: ProductDTO[] }) {
         </div>
 
         {rows.length > 0 && (
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label className="label" htmlFor="ub-tax">Read Rate as</label>
-              <select id="ub-tax" className="input" value={taxOption} onChange={(e) => { setTaxOption(e.target.value as ExternalTaxOption); setResult(null); }}>
-                {OPTIONS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="label" htmlFor="ub-date">Date for rows with no date above them (optional)</label>
-              <input id="ub-date" type="date" className="input" value={defaultDate} onChange={(e) => { setDefaultDate(e.target.value); setResult(null); }} />
-            </div>
+          <div className="sm:w-80">
+            <label className="label" htmlFor="ub-date">Date for rows with no date above them (optional)</label>
+            <input id="ub-date" type="date" className="input" value={defaultDate} onChange={(e) => { setDefaultDate(e.target.value); setResult(null); }} />
           </div>
         )}
 
@@ -163,6 +147,12 @@ export default function UploadBills({ products }: { products: ProductDTO[] }) {
           <div className="font-semibold">Fix these in the file, then choose it again:</div>
           <ul className="mt-1 list-disc pl-5 text-sm">{problems.slice(0, 30).map((p, i) => <li key={i}>{p.row > 0 ? `Row ${p.row}: ` : ""}{p.error}</li>)}</ul>
           {problems.length > 30 && <div className="mt-1 text-sm">…and {problems.length - 30} more.</div>}
+        </Alert>
+      )}
+
+      {result && result.warnings.length > 0 && (
+        <Alert kind="warning">
+          <ul className="list-disc pl-5 text-sm">{result.warnings.slice(0, 10).map((w, i) => <li key={i}>{w}</li>)}</ul>
         </Alert>
       )}
 

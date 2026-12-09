@@ -53,6 +53,8 @@ export async function processExternalBills(input: ExternalBillUploadInput, userI
   const saved = await loadAliases();
   const given = Object.fromEntries(Object.entries(input.aliases ?? {}).map(([k, v]) => [norm(k), v]));
   const unmatched = new Set<string>();
+  const flagged = new Set<string>();
+  const warnings = new Set<string>();
   const appPrefix = (await prisma.appSetting.findUnique({ where: { key: "invoice_prefix" } }))?.value ?? DEFAULT_PREFIX;
 
   const defaultDate = input.defaultDate ? parseBillDate(input.defaultDate) : null;
@@ -86,9 +88,16 @@ export async function processExternalBills(input: ExternalBillUploadInput, userI
     const product = (pid ? byId.get(pid) : undefined) ?? byName.get(key);
     if (!product) { unmatched.add(r.product.trim()); return; }
 
-    const taxMode = (input.taxOption === "PRODUCT" ? product.taxMode : input.taxOption) as TaxMode;
-    const t = computeLine(taxMode, r.rate, r.qty, product.gstRate, product.mrp);
-    if (!t) return void errors.push({ row: rowNum, error: `${product.name} has no MRP in the app: add its MRP, or read Rate as "Inclusive" / "Before tax"` });
+    // Every uploaded bill is on MRP GST (Rate includes tax, tax worked on MRP), so the product must carry
+// the details the GST extract needs. Reported once per product, not once per row.
+    const lacks = [!product.hsnCode?.trim() && "HSN code", !(product.mrp && product.mrp > 0) && "MRP", !(product.gstRate > 0) && "GST rate"].filter(Boolean) as string[];
+    if (lacks.length > 0) {
+      if (!flagged.has(product.id)) { flagged.add(product.id); errors.push({ row: rowNum, error: `${product.name} has no ${lacks.join(" / ")} in Products: add it there, then check again` }); }
+      return;
+    }
+    const taxMode: TaxMode = "MRP";
+    const t = computeLine(taxMode, r.rate, r.qty, product.gstRate, product.mrp)!;
+    if (product.mrp && r.rate > product.mrp) warnings.add(`${product.name}: Rate ${r.rate} is above its MRP ${product.mrp} (e.g. row ${rowNum})`);
 
     let bill = bills.get(invoiceNumber);
     if (!bill) {
@@ -120,7 +129,7 @@ export async function processExternalBills(input: ExternalBillUploadInput, userI
   }));
 
   const fresh = [...bills.values()].filter((b) => !exists.has(b.invoiceNumber));
-  const base = { dryRun: input.dryRun, bills: preview, unmatchedProducts: [...unmatched], errors, skipped: exists.size };
+  const base = { dryRun: input.dryRun, bills: preview, unmatchedProducts: [...unmatched], errors, warnings: [...warnings], skipped: exists.size };
   if (input.dryRun) return { ...base, imported: 0 };
   if (errors.length > 0 || unmatched.size > 0) {
     throw new HttpError(400, `${errors.length + unmatched.size} problem${errors.length + unmatched.size === 1 ? "" : "s"} to fix first: nothing was saved`, { errors, unmatchedProducts: [...unmatched] });
