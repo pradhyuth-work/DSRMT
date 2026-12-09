@@ -253,7 +253,10 @@ function PendingList({ queue, data, gsp, nextLabel, onRefresh }: {
                   <input className="input mt-2 h-9 text-xs" placeholder="Vehicle no. for e-way bill" value={vehicles[o.id] ?? ""} onChange={(e) => setVehicles((v) => ({ ...v, [o.id]: e.target.value }))} />
                 )}
                 {!locked && i.needDistance && (
-                  <input className="input mt-2 h-9 text-xs" inputMode="numeric" placeholder="Distance km (own pincode)" value={kms[o.id] ?? ""} onChange={(e) => setKms((v) => ({ ...v, [o.id]: e.target.value.replace(/\D/g, "").slice(0, 4) }))} />
+                  <p className="mt-2 text-[11px] text-warning-foreground">This outlet is in your own pincode ({SELLER.pincode}), so the e-way bill needs the delivery distance in km (1 to 4000), not a pincode.</p>
+                )}
+                {!locked && i.needDistance && (
+                  <input className="input mt-2 h-9 text-xs" inputMode="numeric" placeholder="Distance in km, e.g. 3" value={kms[o.id] ?? ""} onChange={(e) => setKms((v) => ({ ...v, [o.id]: e.target.value.replace(/\D/g, "").slice(0, 4) }))} />
                 )}
               </div>
               <div className="bill-figure shrink-0 text-lg tabular-nums">{formatMoney(o.totalAmount)}</div>
