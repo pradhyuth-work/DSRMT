@@ -7,6 +7,7 @@ import { formatMoney } from "@/lib/money";
 import { ApiRequestError, api } from "./api-client";
 import { Alert } from "./ui";
 import { PageHead } from "./billing-ui";
+import { readXlsxRows, serialToDmy } from "@/lib/xlsx-read";
 
 /** Minimal CSV parser: comma-separated, double-quote escaping. */
 function parseCsv(text: string): string[][] {
@@ -39,15 +40,15 @@ const HEADS: Record<keyof ExternalBillCsvRow, string[]> = {
 const num = (s: string) => Number.parseFloat(s.replace(/,/g, "").trim());
 
 /** Reads the file by its column names (extra columns are ignored); falls back to the shared column order. */
-function rowsFromCsv(text: string): ExternalBillCsvRow[] {
-  const parsed = parseCsv(text.replace(/^﻿/, ""));
+function rowsFromMatrix(parsed: string[][]): ExternalBillCsvRow[] {
   if (parsed.length === 0) return [];
   const header = parsed[0].map((h) => h.trim().toLowerCase().replace(/[^a-z]/g, ""));
   const at = (k: keyof ExternalBillCsvRow, fallback: number) => { const i = header.findIndex((h) => HEADS[k].includes(h)); return i >= 0 ? i : fallback; };
   const idx = { date: at("date", 0), series: at("series", 1), number: at("number", 2), buyer: at("buyer", 3), product: at("product", 4), rate: at("rate", 5), qty: at("qty", 6) };
   return parsed.slice(1)
     .map((r) => ({
-      date: r[idx.date]?.trim() ?? "", series: r[idx.series]?.trim() ?? "", number: r[idx.number]?.trim() ?? "", buyer: r[idx.buyer]?.trim() ?? "",
+      // A date typed in Excel arrives as a serial number (e.g. 46361).
+      date: (/^\d{5}(\.\d+)?$/.test(r[idx.date]?.trim() ?? "") ? serialToDmy(Math.floor(Number(r[idx.date]))) : r[idx.date]?.trim()) ?? "", series: r[idx.series]?.trim() ?? "", number: r[idx.number]?.trim() ?? "", buyer: r[idx.buyer]?.trim() ?? "",
       product: r[idx.product]?.trim() ?? "", rate: num(r[idx.rate] ?? ""), qty: num(r[idx.qty] ?? ""),
     }))
     // Blank spacer rows, and total rows with no product, are not bills.
@@ -86,7 +87,12 @@ export default function UploadBills({ products }: { products: ProductDTO[] }) {
     setResult(null); setProblems([]); setMsg(null); setAliases({});
     if (!f) return;
     setFileName(f.name);
-    const parsed = rowsFromCsv(await f.text());
+    let parsed: ExternalBillCsvRow[];
+    try {
+      parsed = /\.xlsx$/i.test(f.name) ? rowsFromMatrix(await readXlsxRows(await f.arrayBuffer())) : rowsFromMatrix(parseCsv((await f.text()).replace(/^\uFEFF/, "")));
+    } catch (e) {
+      setRows([]); setMsg({ kind: "error", text: e instanceof Error ? e.message : "Could not read that file" }); return;
+    }
     setRows(parsed);
     if (parsed.length === 0) setMsg({ kind: "error", text: "No rows found in that file." });
   }
@@ -126,10 +132,10 @@ export default function UploadBills({ products }: { products: ProductDTO[] }) {
 
       <div className="card space-y-4 p-6">
         <div>
-          <div className="label">CSV file</div>
-          <p className="mb-2 text-xs text-muted-foreground">Columns: BillDate, Series, NUMBER, Buyer, Product, Rate, Qty. Rows with the same Series and NUMBER are one bill. A blank BillDate means the same date as the row above. Extra columns are ignored. The Excel template has a Product dropdown fed by every DSRMT product name (column L): fill it in, then Save As CSV and upload that.</p>
-          <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden" onChange={(e) => void onFile(e.target.files?.[0])} />
-          <button type="button" className="btn btn-secondary h-10 text-sm" onClick={() => fileRef.current?.click()}><Upload className="h-4 w-4" /> {fileName || "Choose CSV file"}</button>
+          <div className="label">Excel or CSV file</div>
+          <p className="mb-2 text-xs text-muted-foreground">Columns: BillDate, Series, NUMBER, Buyer, Product, Rate, Qty. Rows with the same Series and NUMBER are one bill. A blank BillDate means the same date as the row above. Extra columns are ignored. Download the Excel template (it has a Product dropdown fed by every DSRMT product name), fill it in and upload that same Excel file here. A CSV works too.</p>
+          <input ref={fileRef} type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" onChange={(e) => void onFile(e.target.files?.[0])} />
+          <button type="button" className="btn btn-secondary h-10 text-sm" onClick={() => fileRef.current?.click()}><Upload className="h-4 w-4" /> {fileName || "Choose Excel or CSV file"}</button>
           <button type="button" className="btn btn-secondary ml-2 h-10 text-sm" onClick={() => void api.downloadExternalBillsTemplate().catch((e) => setMsg({ kind: "error", text: e instanceof Error ? e.message : "Could not download" }))}><Download className="h-4 w-4" /> Download Excel template</button>
           {rows.length > 0 && <span className="ml-3 text-sm text-muted-foreground">{rows.length} rows read</span>}
         </div>
