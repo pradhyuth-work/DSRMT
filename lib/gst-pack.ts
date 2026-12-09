@@ -13,8 +13,7 @@ import { istDay, linesOf, loadMonth, purchaseRegisterTable, purchaseSummaryTable
  * Covers invoices made in the app and bills uploaded from other series.
  */
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const gstDate = (d: Date) => { const [y, m, day] = istDay(d).split("-"); return `${day}-${MONTHS[+m - 1]}-${y.slice(2)}`; };
+const gstDate = (d: Date) => istDay(d).split("-").reverse().join("-");
 const pos = (code: string) => `${code}-${STATES.find((s) => s.code === code)?.name ?? ""}`;
 const UQC: Record<string, string> = { NOS: "NOS-NUMBERS", PAC: "PAC-PACKS", PCS: "PCS-PIECES", KGS: "KGS-KILOGRAMS", BOX: "BOX-BOX", BDL: "BDL-BUNDLES" };
 const sum = (xs: number[]) => round2(xs.reduce((a, b) => a + b, 0));
@@ -24,8 +23,9 @@ const group = <T,>(xs: T[], key: (x: T) => string): T[][] => {
   return [...m.values()];
 };
 
-/** The number as filed: an app invoice as sent to the e-invoice portal (MTR-312), an uploaded bill as MLB/1623. */
-const docNo = (inv: TaxInvoice) => (inv.uploaded ? inv.invoiceNumber!.trim().replace(/\s+/g, "/") : irpDocNumber(inv.invoiceNumber!));
+/** Invoice number as in Target's b2b.csv and as sent to the e-invoice portal: MTR-312, MLB-1623. docs.csv uses a slash (MTR/312). */
+const docNo = (inv: TaxInvoice) => irpDocNumber(inv.invoiceNumber!);
+const docsNo = (inv: TaxInvoice) => docNo(inv).replace(/-(?=\d+$)/, "/");
 const seriesOf = (n: string) => n.replace(/[\s/-]*\d+$/, "");
 const numOf = (n: string) => Number.parseInt(/(\d+)$/.exec(n)?.[1] ?? "0", 10);
 
@@ -43,12 +43,12 @@ export async function buildGstPack(month: string, origin: string): Promise<Uint8
   const b2c = lines.filter((l) => !l.gstin);
 
   const b2bCsv = toCsv(
-    ["GSTIN/UIN of Recipient", "Receiver Name", "Invoice Number", "Invoice date", "Invoice Value", "Place Of Supply", "Reverse Charge", "Applicable % of Tax Rate", "Invoice Type", "E-Commerce GSTIN", "Rate", "Taxable Value", "Cess Amount"],
-    group(b2b, (l) => `${l.inv.id}|${l.rate}`).map((ls) => [ls[0].gstin, ls[0].inv.outlet.name, docNo(ls[0].inv), gstDate(ls[0].inv.billedAt!), ls[0].inv.totalAmount, pos(ls[0].pos), "N", "", "Regular", "", ls[0].rate, sum(ls.map((l) => l.taxable)), 0]),
+    ["GSTIN/UIN of Recipient", "Invoice Number", "Invoice date", "Invoice Value", "Place Of Supply", "Reverse Charge", "Applicable % of Tax Rate", "Invoice Type", "E-Commerce GSTIN", "Rate", "Taxable Value", "Cess Amount"],
+    group(b2b, (l) => `${l.inv.id}|${l.rate}`).map((ls) => [ls[0].gstin, docNo(ls[0].inv), gstDate(ls[0].inv.billedAt!), ls[0].inv.totalAmount, pos(ls[0].pos), "N", "", "Regular B2B", "", ls[0].rate, sum(ls.map((l) => l.taxable)), 0]),
   );
   const b2csCsv = toCsv(
-    ["Type", "Place Of Supply", "Applicable % of Tax Rate", "Rate", "Taxable Value", "Cess Amount", "E-Commerce GSTIN"],
-    group(b2c, (l) => `${l.pos}|${l.rate}`).map((ls) => ["OE", pos(ls[0].pos), "", ls[0].rate, sum(ls.map((l) => l.taxable)), 0, ""]),
+    ["Type", "Place Of Supply", "Rate", "Taxable Value", "Cess Amount", "E-Commerce GSTIN"],
+    group(b2c, (l) => `${l.pos}|${l.rate}`).map((ls) => ["OE", pos(ls[0].pos), ls[0].rate, sum(ls.map((l) => l.taxable)), 0, ""]),
   );
   const hsnHeader = ["HSN", "Description", "UQC", "Total Quantity", "Total Value", "Taxable Value", "Integrated Tax Amount", "Central Tax Amount", "State/UT Tax Amount", "Cess Amount", "Rate"];
 
@@ -59,7 +59,7 @@ export async function buildGstPack(month: string, origin: string): Promise<Uint8
     ["Nature of Document", "Sr.No.From", "Sr.No.To", "Total Number", "Cancelled"],
     group(issued, (i) => seriesOf(docNo(i))).map((is) => {
       const sorted = [...is].sort((a, b) => numOf(a.invoiceNumber!) - numOf(b.invoiceNumber!));
-      return ["Invoice for Outward Supply", docNo(sorted[0]), docNo(sorted[sorted.length - 1]), sorted.length, sorted.filter((i) => cancelledIds.has(i.id)).length];
+      return ["Invoice for Outward Supply", docsNo(sorted[0]), docsNo(sorted[sorted.length - 1]), sorted.length, sorted.filter((i) => cancelledIds.has(i.id)).length];
     }),
   );
 
