@@ -412,6 +412,7 @@ export const api = {
   taxReportView: (type: string, month: string) => request<{ tables: TaxReportTable[] }>(`/api/tax/report?type=${enc(type)}&month=${enc(month)}&format=json`),
   uploadExternalBills: (input: ExternalBillUploadInput) => post<ExternalBillUploadResult>("/api/external-bills", input),
   listExternalBills: (month: string) => request<{ bills: ExternalBillDTO[] }>(`/api/external-bills${month ? `?month=${enc(month)}` : ""}`),
+  downloadExternalBillsTemplate: () => downloadFile("/api/external-bills/template", "upload-bills-template.csv"),
   deleteExternalBill: (id: string) => request<{ ok: true }>(`/api/external-bills/${enc(id)}`, { method: "DELETE" }),
   taxReportDownload: (type: string, month: string) => downloadFile(`/api/tax/report?type=${enc(type)}&month=${enc(month)}`, `${type}-${month}`),
   reverseBill: (id: string, input: ReverseBillInput) => post<OrderDTO>(`/api/orders/${enc(id)}/reverse-bill`, input),
