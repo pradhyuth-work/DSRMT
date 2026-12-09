@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { HttpError } from "@/lib/api";
@@ -141,20 +142,30 @@ export async function processExternalBills(input: ExternalBillUploadInput, userI
   }
 
   const batchId = `ub-${Date.now().toString(36)}`;
-  await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-    for (const b of fresh) {
-      await tx.externalBill.create({
-        data: {
-          invoiceNumber: b.invoiceNumber, series: b.series, billDate: new Date(`${b.date}T12:00:00+05:30`), buyer: b.buyer,
-          totalAmount: Math.round(b.items.reduce((s, l) => s + l.gross, 0)), batchId, createdById: userId,
-          items: { create: b.items },
-        },
-      });
-    }
-    // Remember hand-picked product matches for the next upload.
-    const merged = { ...saved, ...Object.fromEntries(Object.entries(given).filter(([, id]) => byId.has(id))) };
-    const value = JSON.stringify(merged);
-    await tx.appSetting.upsert({ where: { key: ALIAS_KEY }, update: { value }, create: { key: ALIAS_KEY, value } });
-  }, { timeout: 60_000, maxWait: 10_000 });
+  // Bulk inserts in chunks: one query per few hundred rows instead of one per bill,
+  // so a month of bills (600+) saves in seconds instead of timing out.
+  const chunk = <T,>(arr: T[], n: number) => Array.from({ length: Math.ceil(arr.length / n) }, (_, i) => arr.slice(i * n, i * n + n));
+  const billRows: Prisma.ExternalBillCreateManyInput[] = [];
+  const itemRows: Prisma.ExternalBillItemCreateManyInput[] = [];
+  for (const b of fresh) {
+    const id = randomUUID();
+    billRows.push({
+      id, invoiceNumber: b.invoiceNumber, series: b.series, billDate: new Date(`${b.date}T12:00:00+05:30`), buyer: b.buyer,
+      totalAmount: Math.round(b.items.reduce((s, l) => s + l.gross, 0)), batchId, createdById: userId,
+    });
+    for (const it of b.items) itemRows.push({ ...it, billId: id });
+  }
+  try {
+    for (const c of chunk(billRows, 500)) await prisma.externalBill.createMany({ data: c });
+    for (const c of chunk(itemRows, 1000)) await prisma.externalBillItem.createMany({ data: c });
+  } catch (e) {
+    // Undo a half-saved batch so the file can simply be uploaded again.
+    await prisma.externalBill.deleteMany({ where: { batchId } });
+    throw e;
+  }
+  // Remember hand-picked product matches for the next upload.
+  const merged = { ...saved, ...Object.fromEntries(Object.entries(given).filter(([, id]) => byId.has(id))) };
+  const value = JSON.stringify(merged);
+  await prisma.appSetting.upsert({ where: { key: ALIAS_KEY }, update: { value }, create: { key: ALIAS_KEY, value } });
   return { ...base, imported: fresh.length };
 }
