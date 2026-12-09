@@ -15,7 +15,8 @@ import { istDay, linesOf, loadMonth, purchaseRegisterTable, purchaseSummaryTable
 
 const gstDate = (d: Date) => istDay(d).split("-").reverse().join("-");
 const pos = (code: string) => `${code}-${STATES.find((s) => s.code === code)?.name ?? ""}`;
-const UQC: Record<string, string> = { NOS: "NOS-NUMBERS", PAC: "PAC-PACKS", PCS: "PCS-PIECES", KGS: "KGS-KILOGRAMS", BOX: "BOX-BOX", BDL: "BDL-BUNDLES" };
+// Packs are filed as pieces, as in the Target hsn files (the product unit NOS and PCS both become PCS-PIECES).
+const UQC: Record<string, string> = { NOS: "PCS-PIECES", PCS: "PCS-PIECES", PAC: "PAC-PACKS", KGS: "KGS-KILOGRAMS", BOX: "BOX-BOX", BDL: "BDL-BUNDLES" };
 const sum = (xs: number[]) => round2(xs.reduce((a, b) => a + b, 0));
 const group = <T,>(xs: T[], key: (x: T) => string): T[][] => {
   const m = new Map<string, T[]>();
@@ -31,7 +32,8 @@ const numOf = (n: string) => Number.parseInt(/(\d+)$/.exec(n)?.[1] ?? "0", 10);
 
 function hsnRows(lines: Line[]) {
   return group(lines, (l) => `${l.hsn}|${l.rate}|${l.uqc}`).map((ls) => [
-    ls[0].hsn, "", UQC[ls[0].uqc] ?? ls[0].uqc, sum(ls.map((l) => l.qty)), sum(ls.map((l) => l.total)), sum(ls.map((l) => l.taxable)),
+    // Total Value = taxable + tax, as in the Target hsn files (not the invoice value).
+    ls[0].hsn, "", UQC[ls[0].uqc] ?? ls[0].uqc, sum(ls.map((l) => l.qty)), sum(ls.map((l) => l.taxable + l.igst + l.cgst + l.sgst)), sum(ls.map((l) => l.taxable)),
     sum(ls.map((l) => l.igst)), sum(ls.map((l) => l.cgst)), sum(ls.map((l) => l.sgst)), 0, ls[0].rate,
   ]);
 }
