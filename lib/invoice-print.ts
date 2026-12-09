@@ -88,17 +88,8 @@ const PRINT_CSS = `
 @media screen{body{background:#e8e8e8;display:flex;flex-direction:column;align-items:center;gap:16px;padding:16px}.sheet{flex:0 0 auto;background:#fff;box-shadow:0 2px 12px rgba(0,0,0,.2)}}
 `;
 
-/** Wraps sheets into a print document. `twoUp` stacks two A5 sheets on each A4 page (top and bottom half) to be cut in half later. */
-export function printDocument(title: string, sheets: string[], twoUp = false): string {
-  let bodyHtml = sheets.join("");
-  if (twoUp) {
-    const pages: string[] = [];
-    for (let i = 0; i < sheets.length; i += 2) pages.push(`<div class="a4">${sheets[i]}${sheets[i + 1] ?? ""}</div>`);
-    bodyHtml = pages.join("");
-  }
+/** Wraps sheets into a print document: each A5 invoice sheet sits on the top half of its own A4 page, the bottom half blank. */
+export function printDocument(title: string, sheets: string[]): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(title)}</title>
-<style>${PRINT_CSS}
-.a4{width:210mm;height:297mm;break-after:page;overflow:hidden}.a4:last-child{break-after:auto}.a4 .sheet{break-after:auto}.a4 .sheet:first-child{border-bottom:.3mm dashed #999}
-@media screen{.a4{flex:0 0 auto;background:#fff;box-shadow:0 2px 12px rgba(0,0,0,.2)}.a4 .sheet{box-shadow:none}}
-</style></head><body>${bodyHtml}</body></html>`;
+<style>${PRINT_CSS}</style></head><body>${sheets.join("")}</body></html>`;
 }

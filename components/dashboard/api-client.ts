@@ -302,7 +302,7 @@ async function printFromUrl(url: string, init: RequestInit = {}): Promise<void> 
 /** Prints the A5 invoice for a bill made in the app. */
 const printInvoice = (orderId: string) => printFromUrl(`/api/orders/${encodeURIComponent(orderId)}/print`);
 
-/** Prints many invoices at once, two A5 invoices to each A4 sheet (cut in half afterwards). */
+/** Prints many invoices in one job: each A5 invoice on the top half of its own A4 sheet. */
 const printInvoices = (orderIds: string[]) =>
   printFromUrl("/api/orders/print-all", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: orderIds }) });
 

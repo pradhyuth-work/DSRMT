@@ -292,7 +292,7 @@ export default function OrdersView({
             </button>
           )}
           {canBillInApp && printable.length > 0 && (
-            <button type="button" className="btn btn-secondary shrink-0" disabled={printing} onClick={() => void printAll()} title="Print every invoice shown, two A5 to an A4 sheet">
+            <button type="button" className="btn btn-secondary shrink-0" disabled={printing} onClick={() => void printAll()} title="Print every billed invoice shown, A5 on the top half of an A4 sheet">
               {printing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Printer className="h-4 w-4" />}
               Print all ({printable.length})
             </button>
