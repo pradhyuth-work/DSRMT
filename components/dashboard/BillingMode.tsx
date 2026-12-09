@@ -66,6 +66,7 @@ export default function BillingMode({
       {message && <div ref={messageRef} className="scroll-mt-20"><Alert kind={message.kind}>{message.text}</Alert></div>}
       {tab === "desk" && (
         <Desk data={data} user={user} series={series} focusOrderId={focusOrderId ?? null}
+          onRefresh={async () => { await onSaved(); await loadSeries(); }}
           onDone={async (text, kind = "success") => { setMessage({ kind, text }); await onSaved(); await loadSeries(); }}
           onError={(text) => setMessage({ kind: "error", text })} />
       )}
@@ -147,12 +148,141 @@ function schemeState(o: OrderDTO): "all" | "some" | "none" {
 }
 const SCHEME_LABEL = { all: "Scheme ON", some: "Scheme on some lines", none: "No scheme" } as const;
 
+
+type BillResult = { text: string; kind: "success" | "error"; failedBilling?: boolean };
+
+/** Bill one order and, for a GSTIN outlet, file the e-invoice (and e-way bill). The invoice exists once billOrder returns; a later failure is retried under Invoices, never re-billed. */
+async function billAndFile(a: {
+  order: OrderDTO; outlet: { gstNumber?: string | null } | undefined; gsp: EInvoiceListDTO | null | undefined;
+  ewb: boolean; needDistance: boolean; distance: string; vehicleNo: string; shipTo?: ReturnType<typeof shipToInput>;
+}): Promise<BillResult> {
+  const { order, outlet, gsp, ewb, needDistance, distance } = a;
+  const willFile = !!outlet?.gstNumber && !!gsp?.ready;
+  const vehicle = a.vehicleNo.trim() || undefined;
+  let billed: OrderDTO;
+  try {
+    billed = await api.billOrder(order.id, { vehicleNo: vehicle, shipTo: a.shipTo });
+  } catch (e) { return { text: e instanceof Error ? e.message : "Could not bill", kind: "error", failedBilling: true }; }
+  // Portal and server messages may or may not end with a full stop.
+  const why = (s: string | null | undefined) => (s ?? "no reply").replace(/[.\s]*$/, ".");
+  const made = `Invoice ${billed.invoiceNumber} made for ${formatMoney(billed.totalAmount)}`;
+  if (!willFile) {
+    const notFiled = !outlet?.gstNumber ? "" : `. E-invoice NOT filed: ${why(gsp?.problem ?? "the e-invoice set-up could not be read")}`;
+    return { text: made + notFiled, kind: notFiled ? "error" : "success" };
+  }
+  const test = gsp!.testMode ? "Test " : "";
+  try {
+    const r = await api.generateIrn(billed.id, { ewayBill: ewb ? { vehicleNo: vehicle, distance: needDistance ? Number(distance) : 0 } : null });
+    if (r.status === "FAILED") return { text: `${made}, but the ${test}IRN was refused: ${why(r.error)} Fix it, then try again under Invoices.`, kind: "error" };
+    if (r.status !== "GENERATED") return { text: `${made}, but the ${test}IRN is not confirmed: ${why(r.error)} Check it under Invoices.`, kind: "error" };
+    if (ewb && r.ewbStatus !== "GENERATED") return { text: `${made}. ${test}IRN made, but not the e-way bill: ${why(r.ewbError)} Open Invoices to retry it.`, kind: "error" };
+    return { text: `${made}. ${test}IRN made${r.ewbNo ? `, e-way bill ${r.ewbNo}` : ""}.`, kind: "success" };
+  } catch (e) {
+    return { text: `${made}, but the e-invoice step failed: ${why(e instanceof Error ? e.message : null)} Open Invoices to check it.`, kind: "error" };
+  }
+}
+
+/**
+ * "Pending invoices": every order waiting to be billed, each with its own Generate invoice button.
+ * Taps are queued and run one at a time, in the order tapped, so invoice numbers stay in sequence.
+ */
+function PendingList({ queue, data, gsp, nextLabel, onRefresh }: {
+  queue: OrderDTO[]; data: DashboardData; gsp: EInvoiceListDTO | null | undefined; nextLabel: string | null; onRefresh: () => Promise<void>;
+}) {
+  type Row = { state: "queued" | "working" | "done" | "failed"; text?: string; kind?: "success" | "error" };
+  const [rows, setRows] = useState<Record<string, Row>>({});
+  const [done, setDone] = useState<{ order: OrderDTO; row: Row }[]>([]);
+  const [vehicles, setVehicles] = useState<Record<string, string>>({});
+  const [kms, setKms] = useState<Record<string, string>>({});
+  const [wantEwb, setWantEwb] = useState(true);
+  const chain = useRef<Promise<void>>(Promise.resolve());
+
+  const info = (o: OrderDTO) => {
+    const outlet = data.outlets.find((x) => x.id === o.outletId);
+    const willFile = !!outlet?.gstNumber && !!gsp?.ready;
+    const ewb = willFile && wantEwb;
+    const vehicleNo = vehicles[o.id] ?? o.agentVehicleNo ?? "";
+    const distance = kms[o.id] ?? "";
+    const needDistance = ewb && String(outlet?.pincode ?? "") === String(SELLER.pincode);
+    const missing = !ewb ? null
+      : vehicleNo.replace(/[^A-Za-z0-9]/g, "").length < 7 ? "vehicle"
+      : needDistance && !(Number(distance) > 0) ? "km" : null;
+    return { outlet, willFile, ewb, vehicleNo, distance, needDistance, missing };
+  };
+
+  function tap(o: OrderDTO) {
+    const i = info(o);
+    if (!nextLabel || gsp === undefined || i.missing) return;
+    setRows((r) => ({ ...r, [o.id]: { state: "queued" } }));
+    chain.current = chain.current.then(async () => {
+      setRows((r) => ({ ...r, [o.id]: { state: "working" } }));
+      const res = await billAndFile({ order: o, outlet: i.outlet, gsp, ewb: i.ewb, needDistance: i.needDistance, distance: i.distance, vehicleNo: i.vehicleNo });
+      const row: Row = { state: res.kind === "error" && res.failedBilling ? "failed" : "done", text: res.text, kind: res.kind };
+      if (res.failedBilling) setRows((r) => ({ ...r, [o.id]: row }));
+      else { setDone((d) => [{ order: o, row }, ...d]); setRows((r) => { const n = { ...r }; delete n[o.id]; return n; }); }
+      await onRefresh();
+    });
+  }
+
+  const pending = queue.filter((o) => rows[o.id]?.state !== "done");
+  const inFlight = Object.values(rows).filter((r) => r.state === "queued" || r.state === "working").length;
+  const anyGstin = queue.some((o) => !!data.outlets.find((x) => x.id === o.outletId)?.gstNumber);
+
+  return (
+    <section aria-label="Pending invoices" className="card min-w-0 space-y-3 p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="text-base font-bold">Pending invoices</h3>
+          <p className="text-xs text-muted-foreground">Tap Generate invoice on each one. They are made one after another, in the order you tap.{inFlight > 0 ? ` ${inFlight} in progress…` : ""}</p>
+        </div>
+        {gsp?.ready && anyGstin && (
+          <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={wantEwb} onChange={(e) => setWantEwb(e.target.checked)} /> E-way bill too</label>
+        )}
+      </div>
+      {!nextLabel && <Alert kind="warning">Set the starting invoice number first (under E-invoice set-up).</Alert>}
+      <ul className="divide-y divide-border">
+        {pending.map((o) => {
+          const i = info(o); const r = rows[o.id]; const locked = !!r && r.state !== "failed";
+          return (
+            <li key={o.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3">
+              <div className="min-w-0 flex-1 basis-48">
+                <div className="break-words text-sm font-bold">{o.outletName}</div>
+                <div className="text-[11px] text-muted-foreground">{o.staffName} · {formatDate(o.createdAt)} · {o.items.reduce((x, it) => x + it.quantity, 0)} pcs{i.outlet?.gstNumber ? "" : " · No GSTIN"}</div>
+                {r?.state === "failed" && <div className="mt-1 text-xs text-destructive">{r.text}</div>}
+                {!locked && i.missing === "vehicle" && (
+                  <input className="input mt-2 h-9 text-xs" placeholder="Vehicle no. for e-way bill" value={vehicles[o.id] ?? ""} onChange={(e) => setVehicles((v) => ({ ...v, [o.id]: e.target.value }))} />
+                )}
+                {!locked && i.needDistance && (
+                  <input className="input mt-2 h-9 text-xs" inputMode="numeric" placeholder="Distance km (own pincode)" value={kms[o.id] ?? ""} onChange={(e) => setKms((v) => ({ ...v, [o.id]: e.target.value.replace(/\D/g, "").slice(0, 4) }))} />
+                )}
+              </div>
+              <div className="bill-figure shrink-0 text-lg tabular-nums">{formatMoney(o.totalAmount)}</div>
+              <button type="button" className="btn btn-primary h-11 w-full shrink-0 text-sm sm:w-44" disabled={locked || !nextLabel || gsp === undefined || !!i.missing} onClick={() => tap(o)}>
+                {r?.state === "working" ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileCheck className="h-4 w-4" />}
+                {r?.state === "working" ? "Generating…" : r?.state === "queued" ? "Queued" : r?.state === "failed" ? "Try again" : "Generate invoice"}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {done.length > 0 && (
+        <div className="space-y-1.5 border-t border-border pt-3">
+          <div className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Just billed</div>
+          {done.map(({ order: o, row }) => (
+            <p key={o.id} className={`text-xs ${row.kind === "error" ? "text-destructive" : "text-success-foreground"}`}><span className="font-semibold">{o.outletName}:</span> {row.text}</p>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 /* ------------------------------------------------------------------ desk */
 
 function Desk({
-  data, user, series, focusOrderId, onDone, onError,
+  data, user, series, focusOrderId, onDone, onError, onRefresh,
 }: {
-  data: DashboardData; user: AuthUser; series: InvoiceSeriesDTO | null; focusOrderId: string | null;
+  data: DashboardData; user: AuthUser; series: InvoiceSeriesDTO | null; focusOrderId: string | null; onRefresh: () => Promise<void>;
   onDone: (text: string, kind?: "success" | "error") => Promise<void>; onError: (text: string) => void;
 }) {
   const queue = useMemo(
@@ -224,30 +354,8 @@ function Desk({
   async function generate() {
     if (!order) return;
     setBusy(true);
-    const vehicle = vehicleNo.trim() || undefined;
-    let billed: OrderDTO;
-    try {
-      billed = await api.billOrder(order.id, { vehicleNo: vehicle, shipTo: shipToInput(shipTo) });
-    } catch (e) { onError(e instanceof Error ? e.message : "Could not bill"); setBusy(false); return; }
-    // Portal and server messages may or may not end with a full stop.
-    const why = (s: string | null | undefined) => (s ?? "no reply").replace(/[.\s]*$/, ".");
-    const made = `Invoice ${billed.invoiceNumber} made for ${formatMoney(billed.totalAmount)}`;
-    if (!willFile) {
-      const notFiled = !outlet?.gstNumber ? "" : `. E-invoice NOT filed: ${why(gsp?.problem ?? "the e-invoice set-up could not be read")}`;
-      await onDone(made + notFiled, notFiled ? "error" : "success");
-    } else {
-      // The invoice now exists whatever happens next; a failure here is retried under Invoices, never re-billed.
-      const test = gsp.testMode ? "Test " : "";
-      try {
-        const r = await api.generateIrn(billed.id, { ewayBill: ewb ? { vehicleNo: vehicle, distance: needDistance ? Number(distance) : 0 } : null });
-        if (r.status === "FAILED") await onDone(`${made}, but the ${test}IRN was refused: ${why(r.error)} Fix it, then try again under Invoices.`, "error");
-        else if (r.status !== "GENERATED") await onDone(`${made}, but the ${test}IRN is not confirmed: ${why(r.error)} Check it under Invoices.`, "error");
-        else if (ewb && r.ewbStatus !== "GENERATED") await onDone(`${made}. ${test}IRN made, but not the e-way bill: ${why(r.ewbError)} Open Invoices to retry it.`, "error");
-        else await onDone(`${made}. ${test}IRN made${r.ewbNo ? `, e-way bill ${r.ewbNo}` : ""}.`);
-      } catch (e) {
-        await onDone(`${made}, but the e-invoice step failed: ${why(e instanceof Error ? e.message : null)} Open Invoices to check it.`, "error");
-      }
-    }
+    const r = await billAndFile({ order, outlet, gsp, ewb, needDistance, distance, vehicleNo, shipTo: shipToInput(shipTo) });
+    if (r.failedBilling) onError(r.text); else await onDone(r.text, r.kind);
     setBusy(false);
   }
   async function saveOutside() {
@@ -260,7 +368,13 @@ function Desk({
     setBusy(false);
   }
 
-  if (queue.length === 0) return <EmptyState>No orders waiting to be billed.</EmptyState>;
+  // Keep the pending list mounted (same key, same parent) so its "Just billed" results stay after the last order goes.
+  if (queue.length === 0) return (
+    <div className="space-y-4">
+      <PendingList key="pending" queue={queue} data={data} gsp={gsp} nextLabel={nextLabel} onRefresh={onRefresh} />
+      <EmptyState>No orders waiting to be billed.</EmptyState>
+    </div>
+  );
   const canEdit = user.role === "admin";
   const steps = [
     { t: `Take invoice number ${nextLabel ?? "(set the start first)"}`, n: "Next in the MTR series" },
@@ -277,6 +391,7 @@ function Desk({
         { label: "Value", value: formatMoney(queue.reduce((x, o) => x + o.totalAmount, 0)) },
         { label: "Next invoice", value: nextLabel ?? "Not set", accent: true },
       ]} />
+      <PendingList key="pending" queue={queue} data={data} gsp={gsp} nextLabel={nextLabel} onRefresh={onRefresh} />
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_320px] 2xl:grid-cols-[320px_minmax(0,1fr)_320px]">
       {/* queue — one detailed card per order, like the order cards in Operations */}
       <section aria-label="Queue" className="min-w-0 lg:col-span-2 2xl:sticky 2xl:top-4 2xl:col-span-1 2xl:max-h-[calc(100vh-2rem)] 2xl:overflow-y-auto">
