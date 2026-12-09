@@ -125,6 +125,7 @@ export async function processExternalBills(input: ExternalBillUploadInput, userI
     date: b.date,
     buyer: b.buyer,
     lines: b.items.length,
+    gross: round2(b.items.reduce((s, l) => s + l.rate * l.quantity, 0)),
     total: round2(b.items.reduce((s, l) => s + l.gross, 0)),
     taxable: round2(b.items.reduce((s, l) => s + l.taxable, 0)),
     tax: round2(b.items.reduce((s, l) => s + l.taxAmt, 0)),

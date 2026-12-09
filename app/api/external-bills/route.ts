@@ -47,6 +47,9 @@ export async function GET(req: Request) {
     });
     const bills: ExternalBillDTO[] = rows.map((b) => ({
       id: b.id, invoiceNumber: b.invoiceNumber, date: istDay(b.billDate), buyer: b.buyer, lines: b.items.length, total: b.totalAmount,
+      gross: Math.round(b.items.reduce((s, i) => s + i.rate * i.quantity, 0) * 100) / 100,
+      taxable: Math.round(b.items.reduce((s, i) => s + i.taxable, 0) * 100) / 100,
+      tax: Math.round(b.items.reduce((s, i) => s + i.taxAmt, 0) * 100) / 100,
       uploadedOn: istDay(b.createdAt), batchId: b.batchId,
       items: b.items.map((i) => ({ product: i.product.name, hsn: i.hsnCode ?? "", qty: i.quantity, rate: i.rate, mrp: i.mrp, gstRate: i.gstRate, taxable: i.taxable, tax: i.taxAmt, gross: i.gross })),
     }));

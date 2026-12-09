@@ -1039,6 +1039,9 @@ export interface ExternalBillPreviewBill {
   date: string;
   buyer: string;
   lines: number;
+  /** Rate x Qty, before GST (Target's "Gross"). */
+  gross: number;
+  /** Bill total = gross + GST. */
   total: number;
   taxable: number;
   tax: number;
@@ -1064,6 +1067,9 @@ export interface ExternalBillDTO {
   date: string;
   buyer: string;
   lines: number;
+  gross: number;
+  taxable: number;
+  tax: number;
   total: number;
   /** Day it was uploaded (yyyy-mm-dd, India time) and the upload it came with. */
   uploadedOn: string;
