@@ -10,6 +10,7 @@ import type {
   BulkOutletInput,
   BulkRateInput,
   BulkReceiveInput,
+  PurchaseUpdateInput,
   ChangeProductCodeInput,
   CorrectBalanceInput,
   CreatePaymentInput,
@@ -286,6 +287,22 @@ export const bulkReceiveSchema = z.object({
   priceMode: z.enum(["MRP", "INCLUSIVE", "EXCLUSIVE"]),
   rows: z.array(bulkReceiveRowSchema).min(1, "Add at least one row").max(500, "At most 500 rows per upload"),
 }) satisfies z.ZodType<BulkReceiveInput, z.ZodTypeDef, unknown>;
+
+export const purchaseUpdateSchema = z.object({
+  supplierName: z.string().trim().min(1, "Supplier name is required").max(120),
+  supplierGstin: z.string().trim().toUpperCase().regex(/^[0-9]{2}[0-9A-Z]{13}$/, "Supplier GSTIN must be 15 characters, starting with the state code"),
+  invoiceNo: z.string().trim().toUpperCase().min(1, "Supplier invoice number is required").max(40),
+  invoiceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Invoice date is required"),
+  priceMode: z.enum(["MRP", "INCLUSIVE", "EXCLUSIVE"]),
+  lines: z.array(z.object({
+    id: z.string().min(1),
+    quantity: z.coerce.number().finite().positive("Quantity must be more than zero"),
+    unit: z.enum(["M", "PACK", "PCS"]),
+    total: z.coerce.number().finite().positive("Price must be greater than zero"),
+    gstRate: z.coerce.number().finite().min(0).max(100),
+    mrp: money.positive("MRP must be greater than zero").optional(),
+  })).min(1).max(500),
+}) satisfies z.ZodType<PurchaseUpdateInput, z.ZodTypeDef, unknown>;
 
 const bulkRateRowSchema = z.object({
   name: productName,

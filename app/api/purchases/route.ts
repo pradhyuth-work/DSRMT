@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { errorResponse } from "@/lib/api";
+import { HttpError, errorResponse } from "@/lib/api";
 import { authorize } from "@/lib/auth";
 import { round2 } from "@/lib/money";
 import { istDay } from "@/lib/tax-reports";
@@ -8,13 +8,25 @@ import type { PurchaseDTO } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
-/** The latest supplier bills entered, newest first. Admin only. */
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Supplier bills entered, newest first. Admin only.
+ * With ?from=YYYY-MM-DD&to=YYYY-MM-DD (either may be left out): every bill whose invoice date falls in
+ * that range, for the Purchase register. With neither: just the latest 100, as the Inwarding page shows.
+ */
 export async function GET(req: Request) {
   try {
     await authorize(req, ["admin"]);
+    const params = new URL(req.url).searchParams;
+    const from = params.get("from") || "";
+    const to = params.get("to") || "";
+    if ((from && !DAY.test(from)) || (to && !DAY.test(to))) throw new HttpError(400, "Dates must be YYYY-MM-DD");
+    const ranged = Boolean(from || to);
     const rows = await prisma.purchase.findMany({
-      orderBy: { createdAt: "desc" },
-      take: 100,
+      where: ranged ? { invoiceDate: { gte: from ? new Date(`${from}T00:00:00+05:30`) : undefined, lte: to ? new Date(`${to}T23:59:59.999+05:30`) : undefined } } : undefined,
+      orderBy: ranged ? [{ invoiceDate: "desc" }, { createdAt: "desc" }] : { createdAt: "desc" },
+      take: ranged ? 2000 : 100,
       include: { lines: { include: { product: { select: { name: true } } } } },
     });
     const sum = (xs: number[]) => round2(xs.reduce((a, b) => a + b, 0));
@@ -22,7 +34,11 @@ export async function GET(req: Request) {
       id: p.id, supplierName: p.supplierName, supplierGstin: p.supplierGstin, invoiceNo: p.invoiceNo, invoiceDate: istDay(p.invoiceDate),
       priceMode: p.priceMode as PurchaseDTO["priceMode"],
       taxable: sum(p.lines.map((l) => l.taxable)), tax: sum(p.lines.map((l) => l.taxAmt)), amount: sum(p.lines.map((l) => l.amount)),
-      lines: p.lines.map((l) => ({ id: l.id, productName: l.product.name, packs: l.packs, quantity: l.quantity, quantityUnit: l.quantityUnit as "M" | "PACK" | "PCS", price: l.price, priceUnit: l.priceUnit as "M" | "PACK" | "PCS", sticksPerPack: l.sticksPerPack, amount: l.amount, mrp: l.mrp })),
+      lines: p.lines.map((l) => ({
+        id: l.id, productName: l.product.name, hsnCode: l.hsnCode, gstRate: l.gstRate, packs: l.packs, quantity: l.quantity,
+        quantityUnit: l.quantityUnit as "M" | "PACK" | "PCS", price: l.price, priceUnit: l.priceUnit as "M" | "PACK" | "PCS",
+        sticksPerPack: l.sticksPerPack, amount: l.amount, mrp: l.mrp, taxable: l.taxable, tax: l.taxAmt,
+      })),
     }));
     return NextResponse.json(body);
   } catch (err) {

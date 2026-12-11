@@ -56,6 +56,7 @@ import type {
   PaymentsQuery,
   ProductDTO,
   PurchaseDTO,
+  PurchaseUpdateInput,
   ReportsQuery,
   ReportsResponse,
   ResetPinResponse,
@@ -116,7 +117,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
-const send = <T>(method: "POST" | "PATCH", url: string, body: unknown) =>
+const send = <T>(method: "POST" | "PATCH" | "PUT", url: string, body: unknown) =>
   request<T>(url, { method, body: JSON.stringify(body) });
 const post = <T>(url: string, body: unknown = {}) => send<T>("POST", url, body);
 const patch = <T>(url: string, body: unknown) => send<T>("PATCH", url, body);
@@ -325,6 +326,8 @@ export const api = {
     post<ProductDTO>(`/api/products/${enc(productId)}/adjust`, input),
   bulkReceive: (input: BulkReceiveInput) => post<BulkReceiveResponse>("/api/products/bulk-receive", input),
   purchases: () => request<PurchaseDTO[]>("/api/purchases"),
+  purchasesInRange: (from: string, to: string) => request<PurchaseDTO[]>(`/api/purchases?${new URLSearchParams({ from, to })}`),
+  updatePurchase: (id: string, input: PurchaseUpdateInput) => send<{ ok: true }>("PUT", `/api/purchases/${enc(id)}`, input),
   suppliers: () => request<SupplierDTO[]>("/api/suppliers"),
   deletePurchase: (id: string) => request<{ ok: true }>(`/api/purchases/${enc(id)}`, { method: "DELETE" }),
   bulkUpdateRates: (input: BulkRateInput) => post<BulkRateResponse>("/api/products/bulk-rate", input),
