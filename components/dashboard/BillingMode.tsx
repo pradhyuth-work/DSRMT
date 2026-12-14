@@ -11,6 +11,7 @@ import { EinvoicePanel } from "./EinvoicePanel";
 import { IrnPanel, irnActive, irnFor, irnLabel } from "./IrnPanel";
 import { EditOrderForm } from "./OrdersView";
 import PosBilling from "./PosBilling";
+import SalesReturns from "./SalesReturns";
 import TaxReports from "./TaxReports";
 import UploadBills from "./UploadBills";
 import InventoryInwarding from "./InventoryInwarding";
@@ -21,12 +22,12 @@ import { computeLine } from "@/lib/gst";
 import { ShipToFields, emptyShipTo, shipToIncomplete, shipToInput, type ShipToForm } from "./ShipTo";
 import type { DashboardData } from "./Dashboard";
 
-export type BillTab = "desk" | "invoices" | "pos" | "inwarding" | "purchases" | "upload" | "reports" | "setup";
+export type BillTab = "desk" | "invoices" | "returns" | "pos" | "inwarding" | "purchases" | "upload" | "reports" | "setup";
 /** Billing sections, shown in the side panel (and the phone menu) rather than as tabs on the page. */
 export const billTabsFor = (isAdmin: boolean): { id: BillTab; label: string; helper: string }[] => [
   { id: "desk", label: "Orders to bill", helper: "Turn orders into invoices" },
   { id: "invoices", label: "Invoices", helper: "Print, cancel, correct" },
-  ...(isAdmin ? [{ id: "pos" as const, label: "POS billing", helper: "Counter sale" }, { id: "inwarding" as const, label: "Inwarding", helper: "Record purchases" }, { id: "purchases" as const, label: "Purchase register", helper: "Bills by date, edit" }, { id: "upload" as const, label: "Upload bills", helper: "Bills made elsewhere, CSV" }, { id: "reports" as const, label: "Tax reports", helper: "GSTR-1, 3B, registers" }, { id: "setup" as const, label: "E-invoice set-up", helper: "Numbering, JSON, details" }] : []),
+  ...(isAdmin ? [{ id: "returns" as const, label: "Returns", helper: "Credit notes" }, { id: "pos" as const, label: "POS billing", helper: "Counter sale" }, { id: "inwarding" as const, label: "Inwarding", helper: "Record purchases" }, { id: "purchases" as const, label: "Purchase register", helper: "Bills by date, edit" }, { id: "upload" as const, label: "Upload bills", helper: "Bills made elsewhere, CSV" }, { id: "reports" as const, label: "Tax reports", helper: "GSTR-1, 3B, registers" }, { id: "setup" as const, label: "E-invoice set-up", helper: "Numbering, JSON, details" }] : []),
 ];
 
 const SELLER_NAME = "VARASIDHI ENTERPRISES";
@@ -73,6 +74,7 @@ export default function BillingMode({
           onDone={async (text, kind = "success") => { setMessage({ kind, text }); await onSaved(); await loadSeries(); }}
           onError={(text) => setMessage({ kind: "error", text })} />
       )}
+      {tab === "returns" && isAdmin && <SalesReturns data={data} onSaved={onSaved} />}
       {tab === "pos" && isAdmin && (
         <PosBilling data={data}
           onDone={async (text) => { setMessage({ kind: "success", text }); await onSaved(); await loadSeries(); }}

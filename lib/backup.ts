@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { HttpError } from "@/lib/api";
+import { creditNotesReady } from "@/lib/credit-ready";
 
 /**
  * Full-database backup and restore.
@@ -70,7 +71,8 @@ export interface BackupFile {
 
 /** Reads every table inside one transaction so the file is a consistent snapshot. */
 export async function buildBackup(): Promise<BackupFile> {
-  const models = orderedModels();
+  const skipCredit = !(await creditNotesReady());
+  const models = orderedModels().filter((m) => !(skipCredit && m.name.startsWith("CreditNote")));
   const tables: Record<string, Row[]> = {};
   await prisma.$transaction(
     async (tx) => {
@@ -132,7 +134,8 @@ const CHUNK = 500;
 
 /** Replaces the whole database with the backup, all-or-nothing. */
 export async function restoreBackup(file: BackupFile): Promise<RestoreResult> {
-  const models = orderedModels();
+  const skipCredit = !(await creditNotesReady());
+  const models = orderedModels().filter((m) => !(skipCredit && m.name.startsWith("CreditNote")));
   const restoredRows: Record<string, number> = {};
   const emptied = models.filter((m) => !(m.name in file.tables)).map((m) => m.name);
 

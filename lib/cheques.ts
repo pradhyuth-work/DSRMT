@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { HttpError } from "./api";
-import { CHEQUE_BOUNCE_FEE, formatMoney, round2, statusFor } from "./money";
+import { CHEQUE_BOUNCE_FEE, formatMoney, round2, statusFromBalance } from "./money";
 import type { AuthUser, BounceChequeResponse, PaymentAllocation, ReflectChequeResponse } from "./types";
 
 type Tx = Prisma.TransactionClient;
@@ -54,10 +54,10 @@ export async function bounceCheque(tx: Tx, groupId: string, user: AuthUser, reas
     if (!row.invoiceId) continue;
     const inv = await tx.invoice.findUniqueOrThrow({ where: { id: row.invoiceId } });
     const paidAmount = round2(inv.paidAmount - row.amount);
-    const balanceDue = round2(inv.totalAmount - paidAmount);
+    const balanceDue = round2(inv.balanceDue + row.amount); // keeps any credit note on this bill
     await tx.invoice.update({
       where: { id: inv.id },
-      data: { paidAmount, balanceDue, status: statusFor(inv.totalAmount, paidAmount) },
+      data: { paidAmount, balanceDue, status: statusFromBalance(balanceDue, paidAmount) },
     });
     restored.push({ invoiceId: inv.id, invoiceNumber: row.invoice?.invoiceNumber ?? null, amount: row.amount, balanceDue });
   }
@@ -125,8 +125,8 @@ export async function reflectCheque(tx: Tx, groupId: string, user: AuthUser): Pr
   const touched = new Map<string, PaymentAllocation>();
   const apply = (inv: (typeof invoices)[number], applied: number) => {
     inv.paidAmount = round2(inv.paidAmount + applied);
-    inv.balanceDue = round2(inv.totalAmount - inv.paidAmount);
-    inv.status = statusFor(inv.totalAmount, inv.paidAmount);
+    inv.balanceDue = round2(inv.balanceDue - applied);
+    inv.status = statusFromBalance(inv.balanceDue, inv.paidAmount);
     const prev = touched.get(inv.id);
     touched.set(inv.id, {
       invoiceId: inv.id,

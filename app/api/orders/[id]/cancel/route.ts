@@ -4,6 +4,7 @@ import { HttpError, TRANSACTION_TIMEOUT_MS, errorResponse } from "@/lib/api";
 import { authorize } from "@/lib/auth";
 import { lockInvoice, orderInclude, toOrderDTO } from "@/lib/orders";
 import { activeLiveEinvoice } from "@/lib/einvoice-live";
+import { assertNoCreditNotes } from "@/lib/credit-notes";
 import type { OrderDTO } from "@/lib/types";
 
 /**
@@ -29,6 +30,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         throw new HttpError(409, `Order ${id} has already been billed and can't be cancelled by an agent`);
       }
 
+      await assertNoCreditNotes(tx, id);
       const payments = await tx.paymentCollection.count({ where: { invoiceId: id } });
       if (payments > 0) {
         throw new HttpError(409, `Order ${id} has payments recorded against it and can't be cancelled`);

@@ -156,3 +156,7 @@ scripts/import-sqlite.ts    one-time copy of old prisma/dev.db data into Postgre
   - No automatic retries. A number is claimed in the database before sending (one row per number per mode). Pure helpers: `npm run test:einvoice-live`.
 - `GET /api/tax/report?type=gstr1|gstr3b|sales-register|hsn|einvoice-status|cancelled&month=YYYY-MM[&format=json]` — admin.
 
+
+## Sales returns
+
+Run `supabase/migrations/0033_credit_notes.sql`. Billing mode → Returns (admin) makes credit notes (series MTC, first is MTC-3).

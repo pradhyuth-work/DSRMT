@@ -7,6 +7,7 @@ import { lockInvoice, orderInclude, toOrderDTO } from "@/lib/orders";
 import { addReusable } from "@/lib/invoice-series";
 import { activeLiveEinvoice, numberFiled } from "@/lib/einvoice-live";
 import { appendInvoiceAudit } from "@/lib/invoice-audit";
+import { assertNoCreditNotes } from "@/lib/credit-notes";
 import type { OrderDTO } from "@/lib/types";
 
 /**
@@ -36,6 +37,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 
       if (invoice.posBill && input.returnToPending) throw new HttpError(400, "A POS bill can only be cancelled, not returned to Pending");
 
+      await assertNoCreditNotes(tx, id);
       const payments = await tx.paymentCollection.count({ where: { invoiceId: id } });
       if (payments > 0) throw new HttpError(409, "Payments are recorded against this invoice — reverse them first");
 

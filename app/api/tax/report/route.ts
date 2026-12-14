@@ -2,7 +2,7 @@ import { errorResponse, HttpError, csvResponse, toCsv } from "@/lib/api";
 import { authorize } from "@/lib/auth";
 import { STYLE, buildXlsx, newSheet, setCell } from "@/lib/xlsx";
 import {
-  REPORT_TYPES, cancelledTable, einvoiceStatusTable, gstr1Tables, gstr3bTable, hsnTable, loadMonth, purchaseRegisterTable, purchaseSummaryTable, salesRegisterTable,
+  REPORT_TYPES, cancelledTable, einvoiceStatusTable, loadCreditNotes, gstr1Tables, gstr3bTable, hsnTable, loadMonth, purchaseRegisterTable, purchaseSummaryTable, salesRegisterTable,
   type ReportType, type Table,
 } from "@/lib/tax-reports";
 
@@ -48,12 +48,13 @@ export async function GET(req: Request) {
       tables = [await purchaseSummaryTable(month)];
     } else {
       const { live, cancelled } = await loadMonth(month);
+      const credits = await loadCreditNotes(month);
       tables =
-        type === "gstr1" ? gstr1Tables(live, cancelled).tables
-        : type === "gstr3b" ? [gstr3bTable(live)]
-        : type === "sales-register" ? [salesRegisterTable(live)]
-        : type === "hsn" ? [hsnTable(live)]
-        : [await einvoiceStatusTable(live)];
+        type === "gstr1" ? gstr1Tables(live, cancelled, credits).tables
+        : type === "gstr3b" ? [gstr3bTable(live, credits)]
+        : type === "sales-register" ? [salesRegisterTable(live, credits)]
+        : type === "hsn" ? [hsnTable(live, credits)]
+        : [await einvoiceStatusTable(live, credits)];
     }
 
     if (url.searchParams.get("format") === "json") return Response.json({ tables });

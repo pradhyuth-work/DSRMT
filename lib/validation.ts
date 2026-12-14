@@ -540,3 +540,12 @@ export const stockMovementsQuerySchema = z.object({
   from: dateStr.optional(),
   to: dateStr.optional(),
 });
+
+export const creditNoteSchema = z.object({
+  invoiceId: z.string().min(1),
+  items: z.array(z.object({ invoiceItemId: z.string().min(1), quantity: z.number().int().min(0).max(1_000_000) })).min(1).max(300),
+  reason: z.string().trim().min(1, "Choose a reason").max(200),
+  restock: z.boolean(),
+  /** Work it out and show it, without saving. */
+  preview: z.boolean().optional(),
+});

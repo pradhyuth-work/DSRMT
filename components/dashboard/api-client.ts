@@ -8,6 +8,10 @@ import type {
   SettleAgentInput,
   SettleAgentResponse,
   ApiError,
+  CreditNoteDTO,
+  CreditNoteInput,
+  CreditPreviewDTO,
+  ReturnableDTO,
   AuthUser,
   BalanceAdjustmentDTO,
   BillOrderInput,
@@ -311,6 +315,14 @@ const printInvoices = (orderIds: string[]) =>
   printFromUrl("/api/orders/print-all", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: orderIds }) });
 
 export const api = {
+  creditNotes: () => request<CreditNoteDTO[]>("/api/credit-notes"),
+  returnable: (invoiceId: string) => request<ReturnableDTO>(`/api/credit-notes/returnable?invoiceId=${enc(invoiceId)}`),
+  previewCreditNote: (input: CreditNoteInput) => post<CreditPreviewDTO>("/api/credit-notes", { ...input, preview: true }),
+  createCreditNote: (input: CreditNoteInput) => post<CreditNoteDTO>("/api/credit-notes", input),
+  creditNotePdf: async (id: string) => { await downloadFile(`/api/credit-notes/${enc(id)}/pdf`, "credit-note.pdf"); },
+  creditNoteJson: async (id: string) => { await downloadFile(`/api/credit-notes/${enc(id)}/einvoice`, "credit-note.json"); },
+  creditNoteIrn: (id: string) => post<CreditNoteDTO>(`/api/credit-notes/${enc(id)}/einvoice`),
+  printCreditNote: (id: string) => printFromUrl(`/api/credit-notes/${enc(id)}/print`),
   printInvoice,
   printInvoices,
   downloadInvoicePdf,

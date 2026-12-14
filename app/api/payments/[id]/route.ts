@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { HttpError, TRANSACTION_TIMEOUT_MS, errorResponse } from "@/lib/api";
 import { authorize } from "@/lib/auth";
-import { round2, statusFor } from "@/lib/money";
+import { round2, statusFromBalance } from "@/lib/money";
 
 /**
  * Deletes a payment and reverses its effect on the invoice it settled: the amount is added
@@ -30,7 +30,7 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
           const balanceDue = round2(invoice.balanceDue + payment.amount);
           await tx.invoice.update({
             where: { id: invoice.id },
-            data: { paidAmount, balanceDue, status: statusFor(invoice.totalAmount, paidAmount) },
+            data: { paidAmount, balanceDue, status: statusFromBalance(balanceDue, paidAmount) },
           });
         }
       }

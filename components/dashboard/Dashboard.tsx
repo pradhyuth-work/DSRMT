@@ -32,6 +32,7 @@ import {
   Wallet2,
   type LucideIcon,
   BookOpen,
+  Undo2,
 } from "lucide-react";
 import type {
   AuthUser,
@@ -87,7 +88,7 @@ interface TabDef {
 }
 
 // Which tabs each role sees, in order. The server enforces the same rules on every route.
-const BILL_ICONS: Record<BillTab, LucideIcon> = { desk: ClipboardList, invoices: ReceiptText, pos: ShoppingCart, inwarding: PackagePlus, purchases: BookOpen, upload: Upload, reports: BarChart3, setup: Settings };
+const BILL_ICONS: Record<BillTab, LucideIcon> = { desk: ClipboardList, invoices: ReceiptText, returns: Undo2, pos: ShoppingCart, inwarding: PackagePlus, purchases: BookOpen, upload: Upload, reports: BarChart3, setup: Settings };
 
 const TABS_BY_ROLE: Record<Role, TabDef[]> = {
   admin: [

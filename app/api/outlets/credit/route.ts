@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { creditNotesReady } from "@/lib/credit-ready";
 import { errorResponse } from "@/lib/api";
 import { authorize } from "@/lib/auth";
 import { daysOutstanding, round2 } from "@/lib/money";
@@ -40,6 +41,10 @@ export async function GET(req: Request) {
       },
     });
 
+    const credits = (await creditNotesReady())
+      ? await prisma.creditNote.findMany({ where: { outletId: { in: outlets.map((o) => o.id) } }, select: { outletId: true, number: true, noteDate: true, appliedAmount: true } })
+      : [];
+
     const body: OutletCreditDTO[] = outlets.map((o) => {
       const openInvoices = o.invoices.filter((i) => i.balanceDue > 0);
       const rows: Omit<LedgerEntry, "runningBalance">[] = [
@@ -61,6 +66,9 @@ export async function GET(req: Request) {
           credit: p.chequeStatus === "BOUNCED" ? 0 : p.amount,
         })),
       ];
+      rows.push(...credits.filter((c) => c.outletId === o.id).map((c) => ({
+        date: c.noteDate.toISOString(), type: "CREDIT_NOTE" as const, reference: c.number, description: "Credit note", debit: 0, credit: c.appliedAmount,
+      })));
       rows.sort((a, b) => a.date.localeCompare(b.date) || (a.type === "INVOICE" ? -1 : 1) - (b.type === "INVOICE" ? -1 : 1));
       let running = 0;
       const entries: LedgerEntry[] = rows.map((row) => {

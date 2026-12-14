@@ -5,7 +5,7 @@ import { round2 } from "@/lib/money";
 import { zip } from "@/lib/xlsx";
 import { itcPng } from "@/lib/itc-image";
 import { SELLER } from "@/lib/seller";
-import { istDay, linesOf, loadMonth, purchaseRegisterTable, purchaseSummaryTable, type Line, type TaxInvoice } from "@/lib/tax-reports";
+import { creditLines, istDay, linesOf, loadCreditNotes, loadMonth, purchaseRegisterTable, purchaseSummaryTable, type Line, type TaxInvoice } from "@/lib/tax-reports";
 
 /**
  * The month's GST submission pack, one ZIP: b2b, b2cs, docs, hsn(B2B), hsn(B2C) in the GSTR-1 offline-tool
@@ -75,12 +75,13 @@ function salesRegisterTxt(month: string, lines: Line[]): { name: string; text: s
     if (ls.some((l) => l.igst)) notes.push(`${inv.invoiceNumber}: IGST is not a column in the register layout`);
     const exact = sum(ls.map((l) => l.taxable + l.tax));
     const net = inv.totalAmount;
-    const cash = inv.uploaded || (inv.paidAmount ?? 0) >= net - 0.5;
-    const row = [...cols, round2(net - exact), net, cash ? net : 0, 0, 0, 0, cash ? 0 : net];
+    const cash = !inv.credit && (inv.uploaded || (inv.paidAmount ?? 0) >= net - 0.5);
+    // A credit note is a minus line, put in the SRET/REF column.
+    const row = [...cols, round2(net - exact), net, cash ? net : 0, 0, 0, inv.credit ? net : 0, cash || inv.credit ? 0 : net];
     row.forEach((v, i) => (sums[i] += v));
     out.push([
       istDay(inv.billedAt!).split("-").reverse().join("-"), inv.invoiceNumber, inv.outlet.name, ls[0].gstin,
-      ...cols.map(n2), n2(row[9]), String(net), cash ? "Cash" : "Credit", ...row.slice(11).map(n2),
+      ...cols.map(n2), n2(row[9]), String(net), inv.credit ? "SRet" : cash ? "Cash" : "Credit", ...row.slice(11).map(n2),
     ].join("\t") + "\t");
   }
   out.push("", ["", "", "Net Totals", "", ...sums.slice(0, 9).map(n2), n2(sums[9]), String(round2(sums[10])), "", ...sums.slice(11).map(n2)].join("\t") + "\t");
@@ -89,9 +90,18 @@ function salesRegisterTxt(month: string, lines: Line[]): { name: string; text: s
 
 export async function buildGstPack(month: string, origin: string): Promise<Uint8Array> {
   const { live, cancelled } = await loadMonth(month);
-  const { lines, incomplete } = linesOf(live);
-  const b2b = lines.filter((l) => l.gstin);
+  const { lines: sales, incomplete } = linesOf(live);
+  const credits = await loadCreditNotes(month);
+  const returns = creditLines(credits);
+  // Net of returns everywhere except b2b: a GSTIN buyer's return is filed on its own in cdnr.csv.
+  const lines = [...sales, ...returns];
+  const b2b = sales.filter((l) => l.gstin);
   const b2c = lines.filter((l) => !l.gstin);
+  const cdnr = returns.filter((l) => l.gstin);
+  const cdnrCsv = toCsv(
+    ["GSTIN/UIN of Recipient", "Receiver Name", "Note Number", "Note Date", "Note Type", "Place Of Supply", "Reverse Charge", "Note Supply Type", "Note Value", "Applicable % of Tax Rate", "Rate", "Taxable Value", "Cess Amount"],
+    group(cdnr, (l) => `${l.inv.id}|${l.rate}`).map((ls) => [ls[0].gstin, ls[0].inv.outlet.name, ls[0].inv.invoiceNumber, gstDate(ls[0].inv.billedAt!), "C", pos(ls[0].pos), "N", "Regular B2B", -ls[0].inv.totalAmount, "", ls[0].rate, -sum(ls.map((l) => l.taxable)), 0]),
+  );
 
   const b2bCsv = toCsv(
     ["GSTIN/UIN of Recipient", "Invoice Number", "Invoice date", "Invoice Value", "Place Of Supply", "Reverse Charge", "Applicable % of Tax Rate", "Invoice Type", "E-Commerce GSTIN", "Rate", "Taxable Value", "Cess Amount"],
@@ -111,7 +121,7 @@ export async function buildGstPack(month: string, origin: string): Promise<Uint8
     group(issued, (i) => seriesOf(docNo(i))).map((is) => {
       const sorted = [...is].sort((a, b) => numOf(a.invoiceNumber!) - numOf(b.invoiceNumber!));
       return ["Invoice for Outward Supply", docsNo(sorted[0]), docsNo(sorted[sorted.length - 1]), sorted.length, sorted.filter((i) => cancelledIds.has(i.id)).length];
-    }),
+    }).concat(credits.length ? [["Credit Note", credits[0].number.replace("-", "/"), credits[credits.length - 1].number.replace("-", "/"), credits.length, 0]] : []),
   );
 
   // ITC (GSTR-3B 4): all purchase tax from the month's supplier bills, as in Target's "All other ITC" line.
@@ -133,8 +143,8 @@ export async function buildGstPack(month: string, origin: string): Promise<Uint8
   const pur = await purchaseRegisterTable(month);
   const enc = new TextEncoder();
   const files: { name: string; data: Uint8Array }[] = [
-    ["b2b.csv", b2bCsv], ["b2cs.csv", b2csCsv], ["docs.csv", docsCsv],
-    ["hsn(B2B).csv", toCsv(hsnHeader, hsnRows(b2b))], ["hsn(B2C).csv", toCsv(hsnHeader, hsnRows(b2c))],
+    ["b2b.csv", b2bCsv], ["b2cs.csv", b2csCsv], ["cdnr.csv", cdnrCsv], ["docs.csv", docsCsv],
+    ["hsn(B2B).csv", toCsv(hsnHeader, hsnRows([...b2b, ...cdnr]))], ["hsn(B2C).csv", toCsv(hsnHeader, hsnRows(b2c))],
     [reg.name, reg.text], ["gstr3b-itc.csv", gstr3b], ["purchase-register.csv", toCsv(pur.header, pur.rows)],
   ].map(([name, text]) => ({ name, data: enc.encode(text) }));
   // The ITC picture (same figures as gstr3b-itc.csv). If it can't be drawn the rest of the pack still downloads.

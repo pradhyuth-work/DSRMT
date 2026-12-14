@@ -747,7 +747,7 @@ export interface DashboardMetrics {
 
 export interface LedgerEntry {
   date: string;
-  type: "INVOICE" | "PAYMENT" | "ADJUSTMENT";
+  type: "INVOICE" | "PAYMENT" | "ADJUSTMENT" | "CREDIT_NOTE";
   reference: string;
   description: string;
   debit: number;
@@ -1085,4 +1085,54 @@ export interface ExternalBillDTO {
   uploadedOn: string;
   batchId: string;
   items: { product: string; hsn: string; qty: number; rate: number; mrp: number | null; gstRate: number; taxable: number; tax: number; gross: number }[];
+}
+
+export interface CreditNoteInput {
+  invoiceId: string;
+  items: { invoiceItemId: string; quantity: number }[];
+  reason: string;
+  /** Put the returned units back into stock. */
+  restock: boolean;
+}
+
+export interface ReturnableDTO {
+  invoiceId: string;
+  invoiceNumber: string;
+  outletName: string;
+  totalAmount: number;
+  balanceDue: number;
+  /** Credit notes already made against this bill. */
+  existing: string[];
+  items: { invoiceItemId: string; name: string; quantity: number; returned: number; unitPrice: number; gstRate: number }[];
+}
+
+export interface CreditPreviewDTO {
+  number: string;
+  total: number;
+  taxable: number;
+  tax: number;
+  roundOff: number;
+  balanceBefore: number;
+  balanceAfter: number;
+  others: { invoiceNumber: string; applied: number }[];
+  creditBalance: number;
+}
+
+export interface CreditNoteDTO {
+  id: string;
+  number: string;
+  noteDate: string;
+  invoiceId: string;
+  invoiceNumber: string;
+  outletName: string;
+  gstin: string | null;
+  reason: string;
+  restocked: boolean;
+  totalAmount: number;
+  creditBalance: number;
+  summary: string;
+  irnStatus: string;
+  irn: string | null;
+  irnError: string | null;
+  irnTest: boolean;
 }

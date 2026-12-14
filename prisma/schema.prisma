@@ -104,6 +104,7 @@ model Product {
   agentIssueItems  AgentIssueItem[]
   agentSettlements AgentSettlement[]
   externalBillItems ExternalBillItem[]
+  creditNoteItems   CreditNoteItem[]
 }
 
 /// A route groups outlets and is assigned to at most one field agent — and an agent is
@@ -146,6 +147,7 @@ model Outlet {
   payments           PaymentCollection[]
   balanceAdjustments BalanceAdjustment[]
   chequeEvents       ChequeEvent[]
+  creditNotes        CreditNote[]
 
   @@index([routeId])
 }
@@ -236,6 +238,7 @@ model Invoice {
   payments       PaymentCollection[]
   stockMovements StockMovement[]
   einvoices      EInvoice[]
+  creditNotes    CreditNote[]
 
   @@index([outletId, createdAt])
   @@index([staffId])
@@ -608,5 +611,66 @@ model ExternalBillItem {
   product Product      @relation(fields: [productId], references: [id])
 
   @@index([billId])
+  @@index([productId])
+}
+
+/// Sales return against a bill made in the app. number is "MTC-3" onwards; seq is its numeric part.
+/// The amount comes off the bill (then older bills) as appliedAmount; any unused part is creditBalance.
+model CreditNote {
+  id             String    @id @default(cuid())
+  number         String    @unique
+  seq            Int       @unique
+  invoiceId      String
+  outletId       String
+  noteDate       DateTime  @default(now())
+  reason         String
+  restocked      Boolean
+  totalAmount    Float
+  appliedAmount  Float
+  creditBalance  Float
+  placeOfSupply  String
+  buyerGstin     String?
+  createdById    String
+  createdByName  String
+  createdAt      DateTime  @default(now())
+  /// NOT_REQUESTED | SENDING | GENERATED | FAILED | UNKNOWN
+  irnStatus      String    @default("NOT_REQUESTED")
+  irnTest        Boolean   @default(false)
+  irn            String?
+  ackNo          String?
+  ackDate        String?
+  qrImage        String?
+  irnError       String?
+  irnSentAt      DateTime?
+
+  invoice Invoice          @relation(fields: [invoiceId], references: [id])
+  outlet  Outlet           @relation(fields: [outletId], references: [id])
+  items   CreditNoteItem[]
+
+  @@index([invoiceId])
+  @@index([outletId])
+  @@index([noteDate])
+}
+
+/// One returned product line. Same figures as InvoiceItem, for the returned share.
+model CreditNoteItem {
+  id            String  @id @default(cuid())
+  creditNoteId  String
+  /// The bill line this came from (not a foreign key; a bill with a credit note can't be changed).
+  invoiceItemId String
+  productId     String
+  quantity      Int
+  unitPrice     Float
+  subtotal      Float
+  mrp           Float?
+  hsnCode       String?
+  gstRate       Float
+  taxable       Float
+  taxAmt        Float
+
+  creditNote CreditNote @relation(fields: [creditNoteId], references: [id], onDelete: Cascade)
+  product    Product    @relation(fields: [productId], references: [id])
+
+  @@index([creditNoteId])
   @@index([productId])
 }

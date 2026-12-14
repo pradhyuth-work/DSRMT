@@ -1,4 +1,5 @@
 import { prisma } from "./prisma";
+import { creditNotesReady } from "./credit-ready";
 import { DAYS_CRITICAL_THRESHOLD, daysOutstanding, round2 } from "./money";
 import type {
   LedgerEntry,
@@ -100,6 +101,12 @@ export async function buildReports(range: ReportsRange = {}): Promise<ReportsRes
       }),
     ]);
 
+  const credits = (await creditNotesReady())
+    ? await prisma.creditNote.findMany({ select: { outletId: true, number: true, noteDate: true, totalAmount: true, appliedAmount: true, invoice: { select: { invoiceNumber: true } } } })
+    : [];
+  const creditsByOutlet = new Map<string, typeof credits>();
+  for (const c of credits) creditsByOutlet.set(c.outletId, [...(creditsByOutlet.get(c.outletId) ?? []), c]);
+
   const now = new Date();
   const [monthInvoiceRows, monthPaymentRows] = await Promise.all([
     prisma.invoice.findMany({ where: { ...notCancelled, createdAt: { gte: month.start } }, select: { createdAt: true, totalAmount: true } }),
@@ -128,6 +135,15 @@ export async function buildReports(range: ReportsRange = {}): Promise<ReportsRes
         description: `${p.paymentMethod} payment${p.chequeStatus === "BOUNCED" ? " (bounced)" : ""}${p.notes ? ` — ${p.notes}` : ""}`,
         debit: 0,
         credit: p.chequeStatus === "BOUNCED" ? 0 : p.amount,
+      })),
+      // Only the part taken off bills: any unused part is its own correction entry below.
+      ...(creditsByOutlet.get(outlet.id) ?? []).map((c) => ({
+        date: c.noteDate.toISOString(),
+        type: "CREDIT_NOTE" as const,
+        reference: c.number,
+        description: `Credit note against ${c.invoice.invoiceNumber ?? "bill"}${c.appliedAmount < c.totalAmount ? ` (total ${c.totalAmount})` : ""}`,
+        debit: 0,
+        credit: c.appliedAmount,
       })),
       // A positive delta means the balance went up (a debit — they owe more); a negative
       // delta means it went down (a credit). Folding corrections in here, rather than only
@@ -252,6 +268,11 @@ export async function buildSalesReport(filters: SalesReportFilters = {}): Promis
   const invoiceWhere = { ...notCancelled, createdAt: dateFilter, outletId: filters.outletId };
   const paymentWhere = { createdAt: dateFilter, outletId: filters.outletId, chequeStatus: "ACTIVE" as const };
 
+  const returns = (await creditNotesReady())
+    ? await prisma.creditNote.groupBy({ by: ["outletId"], where: { noteDate: dateFilter, outletId: filters.outletId }, _sum: { totalAmount: true } })
+    : [];
+  const returnsByOutlet = new Map(returns.map((r) => [r.outletId, round2(r._sum.totalAmount ?? 0)]));
+
   const [invoices, payments] = await Promise.all([
     prisma.invoice.findMany({
       where: invoiceWhere,
@@ -327,7 +348,7 @@ export async function buildSalesReport(filters: SalesReportFilters = {}): Promis
         orders: o.orders,
         grossSales: o.grossSales,
         paymentsReceived,
-        balance: round2(o.grossSales - paymentsReceived),
+        balance: round2(o.grossSales - paymentsReceived - (returnsByOutlet.get(outletId) ?? 0)),
         oldestInvoiceDays: o.oldestUnpaid ? daysOutstanding(o.oldestUnpaid) : null,
       };
     })

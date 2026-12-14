@@ -4,6 +4,7 @@ import { HttpError } from "@/lib/api";
 import { round2 } from "@/lib/money";
 import { computeLine, splitTax, HOME_STATE, type TaxMode } from "@/lib/gst";
 import { irpDocNumber } from "@/lib/invoice-series";
+import { creditNotesReady } from "@/lib/credit-ready";
 import { perLabel, type QtyUnit } from "@/lib/purchase";
 
 export const REPORT_TYPES = ["gstr1", "gstr3b", "sales-register", "hsn", "einvoice-status", "cancelled", "purchase-register", "purchase-summary"] as const;
@@ -11,7 +12,7 @@ export type ReportType = (typeof REPORT_TYPES)[number];
 
 const include = { outlet: true, items: { include: { product: true }, orderBy: { id: "asc" } } } satisfies Prisma.InvoiceInclude;
 /** `uploaded` marks a bill made elsewhere and uploaded as CSV (ExternalBill): always B2C, Karnataka. */
-export type TaxInvoice = Prisma.InvoiceGetPayload<{ include: typeof include }> & { uploaded?: boolean };
+export type TaxInvoice = Prisma.InvoiceGetPayload<{ include: typeof include }> & { uploaded?: boolean; credit?: boolean };
 
 const IST = "Asia/Kolkata";
 export const istDay = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: IST });
@@ -55,6 +56,31 @@ export async function loadMonth(month: string): Promise<{ live: TaxInvoice[]; ca
   })).map(externalAsInvoice);
   const live = [...rows.filter((r) => r.fulfilmentStatus !== "CANCELLED"), ...uploaded].sort((a, b) => a.billedAt!.getTime() - b.billedAt!.getTime());
   return { live, cancelled };
+}
+
+const creditInclude = { outlet: true, items: { include: { product: true }, orderBy: { id: "asc" } } } satisfies Prisma.CreditNoteInclude;
+export type TaxCreditNote = Prisma.CreditNoteGetPayload<{ include: typeof creditInclude }>;
+
+/** Credit notes dated in the month. */
+export async function loadCreditNotes(month: string): Promise<TaxCreditNote[]> {
+  if (!(await creditNotesReady())) return [];
+  return prisma.creditNote.findMany({ where: { noteDate: monthRange(month) }, include: creditInclude, orderBy: { seq: "asc" } });
+}
+
+/** A credit note's lines as minus sales, so netting is plain addition wherever it applies. */
+export function creditLines(notes: TaxCreditNote[]): Line[] {
+  return notes.flatMap((n) => {
+    const gstin = n.buyerGstin ?? "";
+    const inv = { id: n.id, invoiceNumber: n.number, billedAt: n.noteDate, totalAmount: -n.totalAmount, taxMode: "MRP", posBill: false, paidAmount: 0, outlet: n.outlet, credit: true } as unknown as TaxInvoice;
+    return n.items.map((it): Line => {
+      const taxable = round2(it.subtotal - it.taxAmt);
+      const sp = splitTax(it.taxAmt, n.placeOfSupply);
+      return {
+        inv, name: it.product.name, hsn: (it.hsnCode ?? "").trim(), uqc: it.product.uqc, qty: -it.quantity, mrp: it.mrp, price: it.unitPrice, rate: it.gstRate,
+        taxable: -taxable, tax: -it.taxAmt, cgst: -sp.cgst, sgst: -sp.sgst, igst: -sp.igst, total: -it.subtotal, pos: n.placeOfSupply, gstin,
+      };
+    });
+  });
 }
 
 export interface Line {
@@ -117,9 +143,16 @@ const group = <T,>(xs: T[], key: (x: T) => string): Map<string, T[]> => {
   return m;
 };
 
-export function gstr1Tables(live: TaxInvoice[], cancelled: TaxInvoice[]): { tables: Table[]; notes: string[] } {
-  const { lines, incomplete } = linesOf(live);
-  const b2b = lines.filter((l) => l.gstin);
+export function gstr1Tables(live: TaxInvoice[], cancelled: TaxInvoice[], credits: TaxCreditNote[] = []): { tables: Table[]; notes: string[] } {
+  const { lines: sales, incomplete } = linesOf(live);
+  const returns = creditLines(credits);
+  const lines = [...sales, ...returns];
+  // A return by a GSTIN buyer is its own CDNR row; one by any other buyer comes off B2CS.
+  const b2b = sales.filter((l) => l.gstin);
+  const cdnrRows: Row[] = [...group(returns.filter((l) => l.gstin), (l) => `${l.inv.id}|${l.rate}`).values()].map((ls) => [
+    ls[0].gstin, ls[0].inv.outlet.name, ls[0].inv.invoiceNumber, istDisplay(ls[0].inv.billedAt!), -ls[0].inv.totalAmount, ls[0].pos, ls[0].rate,
+    -sum(ls.map((l) => l.taxable)), -sum(ls.map((l) => l.igst)), -sum(ls.map((l) => l.cgst)), -sum(ls.map((l) => l.sgst)),
+  ]);
   const b2c = lines.filter((l) => !l.gstin);
 
   const b2bRows: Row[] = [];
@@ -145,15 +178,18 @@ export function gstr1Tables(live: TaxInvoice[], cancelled: TaxInvoice[]): { tabl
     return ["Invoices for outward supply", sorted[0], sorted[sorted.length - 1], sorted.length, sorted.filter((n) => cancelledNums.has(n)).length];
   });
 
+  if (credits.length > 0) docRows.push(["Credit note", credits[0].number, credits[credits.length - 1].number, credits.length, 0]);
+
   const notes = [
     "Covers invoices made in this app (MTR series) and bills uploaded from other series (B2C, Karnataka). Other bills written in Target or the bill book are reported from there.",
-    "Credit notes: none are issued by the app yet. Invoices cancelled before an IRN are removed, not reported as credit notes.",
+    "Credit notes (MTC series) are counted in the month they are dated: GSTIN buyers under CDNR, others netted off B2CS; HSN is net of them.",
     "HSN is as entered per product. If your return needs 6-digit HSN, edit the product's HSN code.",
     ...incomplete.map((x) => `Left out (no tax data): ${x}`),
   ];
   return {
     tables: [
       { name: "B2B", header: ["GSTIN", "Receiver", "Invoice no", "Date", "Invoice value", "Place of supply", "Rate %", "Taxable value", "IGST", "CGST", "SGST"], rows: b2bRows },
+      { name: "CDNR", header: ["GSTIN", "Receiver", "Note no", "Date", "Note value", "Place of supply", "Rate %", "Taxable value", "IGST", "CGST", "SGST"], rows: cdnrRows },
       { name: "B2CS", header: ["Supply type", "Place of supply", "Rate %", "Taxable value", "IGST", "CGST", "SGST"], rows: b2csRows },
       { name: "HSN", header: ["HSN", "UQC", "Quantity", "Total value", "Taxable value", "Rate %", "IGST", "CGST", "SGST"], rows: hsnRows },
       { name: "Docs issued", header: ["Nature of document", "From", "To", "Total number", "Cancelled"], rows: docRows },
@@ -163,8 +199,9 @@ export function gstr1Tables(live: TaxInvoice[], cancelled: TaxInvoice[]): { tabl
   };
 }
 
-export function gstr3bTable(live: TaxInvoice[]): Table {
-  const { lines, incomplete } = linesOf(live);
+export function gstr3bTable(live: TaxInvoice[], credits: TaxCreditNote[] = []): Table {
+  const { lines: sales, incomplete } = linesOf(live);
+  const lines = [...sales, ...creditLines(credits)];
   return {
     name: "GSTR-3B 3.1",
     header: ["Nature of supply", "Taxable value", "IGST", "CGST", "SGST", "Cess"],
@@ -175,36 +212,38 @@ export function gstr3bTable(live: TaxInvoice[]): Table {
   };
 }
 
-export function salesRegisterTable(live: TaxInvoice[]): Table {
-  const { lines, incomplete } = linesOf(live);
+export function salesRegisterTable(live: TaxInvoice[], credits: TaxCreditNote[] = []): Table {
+  const { lines: sales, incomplete } = linesOf(live);
+  const lines = [...sales, ...creditLines(credits)];
   return {
     name: "Sales register",
     header: ["Date", "Invoice no", "Outlet", "GSTIN", "Place of supply", "Type", "Tax option", "HSN", "Item", "Qty", "MRP", "Rate", "Taxable", "CGST", "SGST", "IGST", "Line total", "Invoice total"],
     rows: [
-      ...lines.map((l): Row => [istDisplay(l.inv.billedAt!), l.inv.invoiceNumber, l.inv.outlet.name, l.gstin || "", l.pos, l.inv.uploaded ? "Uploaded" : l.inv.posBill ? "POS" : "Order", l.inv.taxMode, l.hsn, l.name, l.qty, l.mrp, l.price, l.taxable, l.cgst, l.sgst, l.igst, l.total, l.inv.totalAmount]),
+      ...lines.map((l): Row => [istDisplay(l.inv.billedAt!), l.inv.invoiceNumber, l.inv.outlet.name, l.gstin || "", l.pos, l.inv.credit ? "Credit note" : l.inv.uploaded ? "Uploaded" : l.inv.posBill ? "POS" : "Order", l.inv.taxMode, l.hsn, l.name, l.qty, l.mrp, l.price, l.taxable, l.cgst, l.sgst, l.igst, l.total, l.inv.totalAmount]),
       ...incomplete.map((x): Row => [`Left out (no tax data): ${x}`]),
     ],
   };
 }
 
-export function hsnTable(live: TaxInvoice[]): Table {
-  return gstr1Tables(live, []).tables.find((t) => t.name === "HSN")!;
+export function hsnTable(live: TaxInvoice[], credits: TaxCreditNote[] = []): Table {
+  return gstr1Tables(live, [], credits).tables.find((t) => t.name === "HSN")!;
 }
 
 /** Live IRN records only: test filings never appear in tax reports. */
-export async function einvoiceStatusTable(live: TaxInvoice[]): Promise<Table> {
+export async function einvoiceStatusTable(live: TaxInvoice[], credits: TaxCreditNote[] = []): Promise<Table> {
   const records = await prisma.eInvoice.findMany({ where: { invoiceId: { in: live.map((i) => i.id) }, testMode: false } });
   const byBill = new Map(records.map((r) => [`${r.invoiceId}|${r.docNo}`, r]));
   const STATUS: Record<string, string> = { GENERATED: "IRN generated", CANCELLED: "IRN cancelled", FAILED: "Refused by the portal", UNKNOWN: "No clear reply: check", SENDING: "Being sent", CANCELLING: "Being cancelled" };
   return {
     name: "E-invoice status",
     header: ["Invoice no", "Date", "Outlet", "GSTIN", "Type", "JSON exported", "IRN", "Ack no", "E-way bill", "Status"],
-    rows: live.map((i): Row => {
+    rows: [...credits.map((n): Row => [n.number, istDisplay(n.noteDate), n.outlet.name, n.buyerGstin ?? "", n.buyerGstin ? "B2B credit note" : "B2C credit note", "", n.irnTest ? "" : n.irn ?? "", n.irnTest ? "" : n.ackNo ?? "", "",
+      !n.buyerGstin ? "B2C: no e-invoice needed" : n.irnStatus === "GENERATED" && !n.irnTest ? "IRN generated" : "Not filed"]), ...live.map((i): Row => {
       const gstin = (i.outlet.gstNumber ?? "").trim();
       const r = byBill.get(`${i.id}|${irpDocNumber(i.invoiceNumber!)}`);
       const status = r ? STATUS[r.status] ?? r.status : gstin ? (i.einvExportedAt ? "JSON made, IRN not recorded" : "Not filed") : "B2C: no e-invoice needed";
       return [i.invoiceNumber, istDisplay(i.billedAt!), i.outlet.name, gstin, gstin ? "B2B" : "B2C", i.einvExportedAt ? istDisplay(i.einvExportedAt) : "", r?.irn ?? "", r?.ackNo ?? "", r?.ewbNo ?? "", status];
-    }),
+    })],
   };
 }
 

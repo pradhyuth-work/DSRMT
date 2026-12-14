@@ -30,6 +30,12 @@ export function statusFor(total: number, paid: number): "PAID" | "PARTIAL" | "UN
   return "PARTIAL";
 }
 
+/** Status from what is still owed: a credit note lowers the balance without any money being paid. */
+export function statusFromBalance(balanceDue: number, paid: number): "PAID" | "PARTIAL" | "UNPAID" {
+  if (round2(balanceDue) <= 0) return "PAID";
+  return paid > 0 ? "PARTIAL" : "UNPAID";
+}
+
 /**
  * Whole days elapsed since `since`, floored, never negative. Used for "days of credit" —
  * how long an invoice's balance has been outstanding. Measured from the invoice's

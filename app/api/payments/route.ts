@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { HttpError, TRANSACTION_TIMEOUT_MS, errorResponse, parseBody } from "@/lib/api";
 import { authorize } from "@/lib/auth";
 import { createPaymentSchema, paymentsQuerySchema } from "@/lib/validation";
-import { round2, statusFor } from "@/lib/money";
+import { round2, statusFromBalance } from "@/lib/money";
 import { fetchPayments } from "@/lib/payments";
 import type { CreatePaymentResponse, PaymentAllocation, PaymentDTO } from "@/lib/types";
 
@@ -94,8 +94,8 @@ export async function POST(req: Request) {
           if (inv.balanceDue <= 0) continue;
           const applied = round2(Math.min(remaining, inv.balanceDue));
           inv.paidAmount = round2(inv.paidAmount + applied);
-          inv.balanceDue = round2(inv.totalAmount - inv.paidAmount);
-          const status = statusFor(inv.totalAmount, inv.paidAmount);
+          inv.balanceDue = round2(inv.balanceDue - applied); // not total - paid: a credit note may have lowered it
+          const status = statusFromBalance(inv.balanceDue, inv.paidAmount);
 
           await tx.invoice.update({
             where: { id: inv.id },
