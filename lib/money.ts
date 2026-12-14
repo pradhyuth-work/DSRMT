@@ -60,4 +60,4 @@ export const DAYS_CRITICAL_THRESHOLD = 30;
  * (recorded as a manual balance adjustment). A default, not a rule handed down by anyone —
  * change it here. Reflecting the cheque again does not refund it.
  */
-export const CHEQUE_BOUNCE_FEE = 500;
+export const CHEQUE_BOUNCE_FEE = 1500;
