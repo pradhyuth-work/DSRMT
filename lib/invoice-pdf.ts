@@ -118,7 +118,15 @@ function lines(pg: PdfPage, v: View, from: number, to: number) {
   v.rows.slice(from, to).forEach((r, i) => {
     const y = TABLE_Y + i * ROW_H;
     pg.text(M + 3, y, String(r.n), 7, { gray: true });
-    pg.text(M + 14, y, fit(r.name, 7.5, 106, true), 7.5, { bold: true });
+    // A long name shrinks a little, or takes two small lines inside the row, rather than being cut off: the pack size is at its end.
+    let size = 7.5;
+    while (size > 6.4 && textWidth(r.name, size, true) > 106) size -= 0.25;
+    if (textWidth(r.name, size, true) <= 106) pg.text(M + 14, y, r.name, size, { bold: true });
+    else {
+      const [first, ...rest] = wrap(r.name, 6.2, 106, 9, true);
+      pg.text(M + 14, y - 3, fit(first, 6.2, 106, true), 6.2, { bold: true });
+      pg.text(M + 14, y + 3, fit(rest.join(" "), 6.2, 106, true), 6.2, { bold: true });
+    }
     pg.text(M + 124, y, r.hsn, 7);
     const cells = [r.pk, inr2(r.mrp), inrInt(r.qty), "0", inr2(r.rate), String(r.gst)];
     cells.forEach((t, k) => pg.text(M + COLS[k][1], y, t, 7, { align: "right" }));
