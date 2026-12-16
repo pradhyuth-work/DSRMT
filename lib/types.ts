@@ -190,7 +190,7 @@ export interface OutletCreditDTO extends OutletBalanceDTO {
   agentName: string | null;
   totalBilled: number;
   totalPaid: number;
-  /** Invoice and payment history only — no manual corrections, matching `balance` staying invoice-only. */
+  /** Invoices, payments, credit notes, bounce charges and corrections; `balance` is its closing figure. */
   entries: LedgerEntry[];
 }
 

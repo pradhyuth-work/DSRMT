@@ -77,8 +77,12 @@ export default function OutletsInCreditView({ user }: { user: AuthUser }) {
       if (agentFilter) return r.agentId === agentFilter;
       return true;
     })
-    .flatMap((r) => r.openInvoices.map((inv) => ({ outlet: r, inv })))
-    .filter(({ outlet: r, inv }) => !q || r.outletName.toLowerCase().includes(q) || r.phone.includes(q) || (inv.invoiceNumber ?? "").toLowerCase().includes(q));
+    // Bounce charges / corrections get their own line, so an outlet's lines add up to its balance.
+    .flatMap((r) => [
+      ...r.openInvoices.map((inv) => ({ outlet: r, inv: inv as (typeof r.openInvoices)[number] | null })),
+      ...(r.adjustmentTotal ? [{ outlet: r, inv: null }] : []),
+    ])
+    .filter(({ outlet: r, inv }) => !q || r.outletName.toLowerCase().includes(q) || r.phone.includes(q) || (inv?.invoiceNumber ?? "").toLowerCase().includes(q));
   const page = usePagination(filtered);
 
   return (
@@ -159,9 +163,10 @@ export default function OutletsInCreditView({ user }: { user: AuthUser }) {
               </thead>
               <tbody className="divide-y divide-border">
                 {page.pageItems.map(({ outlet: r, inv }) => {
-                  const rowKey = inv.id;
+                  const rowKey = inv?.id ?? `adj-${r.outletId}`;
                   const isOpen = expanded === rowKey;
-                  const total = inv.totalAmount ?? inv.balanceDue;
+                  const balance = inv ? inv.balanceDue : (r.adjustmentTotal ?? 0);
+                  const total = inv ? (inv.totalAmount ?? inv.balanceDue) : balance;
                   return (
                     <Fragment key={rowKey}>
                       <tr className="hover:bg-secondary">
@@ -179,17 +184,17 @@ export default function OutletsInCreditView({ user }: { user: AuthUser }) {
                           <p className="text-xs text-muted-foreground">{r.phone}</p>
                         </td>
                         <td className="td text-muted-foreground">{r.routeName ?? "—"}</td>
-                        <td className="td font-medium">{inv.invoiceNumber ?? "Unbilled"}</td>
-                        <td className="td text-muted-foreground">{formatDate(inv.createdAt)}</td>
+                        <td className="td font-medium">{inv ? (inv.invoiceNumber ?? "Unbilled") : "Charges / corrections"}</td>
+                        <td className="td text-muted-foreground">{inv ? formatDate(inv.createdAt) : "—"}</td>
                         <td className="td text-right tabular-nums">{formatMoney(total)}</td>
-                        <td className="td text-right tabular-nums text-success-foreground">{formatMoney(round2(total - inv.balanceDue))}</td>
-                        <td className="td text-right font-semibold tabular-nums text-warning-foreground">{formatMoney(inv.balanceDue)}</td>
+                        <td className="td text-right tabular-nums text-success-foreground">{inv ? formatMoney(round2(total - inv.balanceDue)) : "—"}</td>
+                        <td className="td text-right font-semibold tabular-nums text-warning-foreground">{formatMoney(balance)}</td>
                         <td className="td text-right">
-                          <DaysOutstandingBadge days={inv.daysOutstanding} />
+                          {inv ? <DaysOutstandingBadge days={inv.daysOutstanding} /> : "—"}
                         </td>
                         {canCollect && (
                           <td className="td text-right">
-                            <button
+                            {inv && <button
                               className="btn btn-primary px-3 py-1.5"
                               onClick={() => {
                                 setFlash(null);
@@ -198,7 +203,7 @@ export default function OutletsInCreditView({ user }: { user: AuthUser }) {
                             >
                               <HandCoins className="h-4 w-4" />
                               <span className="hidden md:inline">Collect Payment</span>
-                            </button>
+                            </button>}
                           </td>
                         )}
                       </tr>
@@ -226,7 +231,7 @@ export default function OutletsInCreditView({ user }: { user: AuthUser }) {
         {collecting && (
           <CollectPaymentForm
             key={collecting.outletId}
-            target={{ outletId: collecting.outletId, outletName: collecting.outletName, balance: collecting.balance, openInvoices: collecting.openInvoices }}
+            target={{ outletId: collecting.outletId, outletName: collecting.outletName, balance: round2(collecting.openInvoices.reduce((s, i) => s + i.balanceDue, 0)), openInvoices: collecting.openInvoices }}
             user={user}
             onDone={async (message) => {
               setCollecting(null);

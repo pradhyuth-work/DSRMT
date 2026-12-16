@@ -1,4 +1,5 @@
 import { prisma } from "./prisma";
+import { adjustmentRows } from "./ledger-rows";
 import { creditNotesReady } from "./credit-ready";
 import { DAYS_CRITICAL_THRESHOLD, daysOutstanding, round2 } from "./money";
 import type {
@@ -145,18 +146,9 @@ export async function buildReports(range: ReportsRange = {}): Promise<ReportsRes
         debit: 0,
         credit: c.appliedAmount,
       })),
-      // A positive delta means the balance went up (a debit — they owe more); a negative
-      // delta means it went down (a credit). Folding corrections in here, rather than only
-      // tracking them in BalanceAdjustment, is what keeps the running balance below always
-      // equal to sum(open invoices) + sum(corrections) — see the model's doc comment.
-      ...outlet.balanceAdjustments.map((a) => ({
-        date: a.createdAt.toISOString(),
-        type: "ADJUSTMENT" as const,
-        reference: "Correction",
-        description: `Balance ${a.mode === "set" ? "set" : "adjusted"} — ${a.reason}`,
-        debit: a.delta > 0 ? a.delta : 0,
-        credit: a.delta < 0 ? -a.delta : 0,
-      })),
+      // Folding adjustments in here keeps the running balance below equal to
+      // sum(open invoices) + sum(adjustments) — see the model's doc comment.
+      ...adjustmentRows(outlet.balanceAdjustments),
     ];
     // Chronological; on identical timestamps invoices come before the payments/adjustments that follow them.
     rows.sort((a, b) => a.date.localeCompare(b.date) || (a.type === "INVOICE" ? -1 : 1) - (b.type === "INVOICE" ? -1 : 1));

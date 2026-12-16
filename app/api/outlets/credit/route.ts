@@ -4,16 +4,16 @@ import { creditNotesReady } from "@/lib/credit-ready";
 import { errorResponse } from "@/lib/api";
 import { authorize } from "@/lib/auth";
 import { daysOutstanding, round2 } from "@/lib/money";
+import { adjustmentRows } from "@/lib/ledger-rows";
 import type { LedgerEntry, OutletCreditDTO } from "@/lib/types";
 
 /**
  * Every outlet currently carrying an outstanding balance — available to admin and stock
  * (both can collect payments) and, view-only, agents (scoped to their own route), unlike
  * /api/reports which is admin-only because it also carries company-wide totals and staff
- * performance. Mirrors /api/outlets/:id/ledger's balance convention: invoice-only, no
- * manual corrections folded in, since collecting a payment settles real open invoices
- * rather than a correction — `entries` below is invoice/payment history only, for the same
- * reason (corrections are an admin-only concept, surfaced instead in their own history).
+ * performance. Bounce charges and manual corrections are listed in `entries` and counted in
+ * `balance`, the same as Outlet Ledgers, so field agents see the figure the admin sees. They
+ * aren't tied to a bill, so a payment still settles only the open invoices.
  */
 export async function GET(req: Request) {
   try {
@@ -21,7 +21,11 @@ export async function GET(req: Request) {
 
     const outlets = await prisma.outlet.findMany({
       where: {
-        invoices: { some: { balanceDue: { gt: 0 }, fulfilmentStatus: { not: "CANCELLED" } } },
+        // Open bills, or a charge/correction that may leave money owing with every bill paid.
+        OR: [
+          { invoices: { some: { balanceDue: { gt: 0 }, fulfilmentStatus: { not: "CANCELLED" } } } },
+          { balanceAdjustments: { some: {} } },
+        ],
         route: user.role === "agent" ? { agentId: user.id } : undefined,
       },
       orderBy: { name: "asc" },
@@ -35,6 +39,7 @@ export async function GET(req: Request) {
           orderBy: [{ createdAt: "asc" }, { id: "asc" }],
           select: { id: true, invoiceNumber: true, totalAmount: true, balanceDue: true, createdAt: true, _count: { select: { items: true } } },
         },
+        balanceAdjustments: { select: { delta: true, mode: true, reason: true, createdAt: true } },
         payments: {
           select: { id: true, amount: true, paymentMethod: true, chequeStatus: true, invoice: { select: { invoiceNumber: true } }, notes: true, createdAt: true },
         },
@@ -69,12 +74,15 @@ export async function GET(req: Request) {
       rows.push(...credits.filter((c) => c.outletId === o.id).map((c) => ({
         date: c.noteDate.toISOString(), type: "CREDIT_NOTE" as const, reference: c.number, description: "Credit note", debit: 0, credit: c.appliedAmount,
       })));
+      rows.push(...adjustmentRows(o.balanceAdjustments));
       rows.sort((a, b) => a.date.localeCompare(b.date) || (a.type === "INVOICE" ? -1 : 1) - (b.type === "INVOICE" ? -1 : 1));
       let running = 0;
       const entries: LedgerEntry[] = rows.map((row) => {
         running = round2(running + row.debit - row.credit);
         return { ...row, runningBalance: running };
       });
+
+      const adjustmentTotal = round2(o.balanceAdjustments.reduce((s, a) => s + a.delta, 0));
 
       return {
         outletId: o.id,
@@ -85,7 +93,8 @@ export async function GET(req: Request) {
         agentName: o.route?.agent?.name ?? null,
         totalBilled: round2(o.invoices.reduce((s, i) => s + i.totalAmount, 0)),
         totalPaid: round2(o.payments.filter((p) => p.chequeStatus === "ACTIVE").reduce((s, p) => s + p.amount, 0)),
-        balance: round2(openInvoices.reduce((s, i) => s + i.balanceDue, 0)),
+        balance: round2(openInvoices.reduce((s, i) => s + i.balanceDue, 0) + adjustmentTotal),
+        adjustmentTotal,
         oldestInvoiceDays: openInvoices.length > 0 ? daysOutstanding(openInvoices[0].createdAt) : null,
         openInvoices: openInvoices.map((i) => ({
           id: i.id,
@@ -99,13 +108,15 @@ export async function GET(req: Request) {
       };
     });
 
+    const owing = body.filter((o) => o.openInvoices.length > 0 || o.balance > 0);
+
     // Stock incharge and field agents work this list to collect, so the longest-overdue
     // outlets come first. Admin keeps the alphabetical order.
     if (user.role !== "admin") {
-      body.sort((a, b) => (b.oldestInvoiceDays ?? -Infinity) - (a.oldestInvoiceDays ?? -Infinity));
+      owing.sort((a, b) => (b.oldestInvoiceDays ?? -Infinity) - (a.oldestInvoiceDays ?? -Infinity));
     }
 
-    return NextResponse.json(body);
+    return NextResponse.json(owing);
   } catch (err) {
     return errorResponse(err);
   }
