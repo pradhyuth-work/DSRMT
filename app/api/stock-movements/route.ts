@@ -9,6 +9,8 @@ import type { StockMovementDTO } from "@/lib/types";
 export const dynamic = "force-dynamic";
 
 const LIMIT = 200;
+// Receipts alone are few; don't let dispatches push older ones out of Inward history.
+const RECEIPT_LIMIT = 5000;
 
 /**
  * Most recent stock movements — the inventory in/out log. Optionally for one product
@@ -17,11 +19,11 @@ const LIMIT = 200;
 export async function GET(req: Request) {
   try {
     await authorize(req, ["admin", "stock"]);
-    const { productId, from, to } = stockMovementsQuerySchema.parse(Object.fromEntries(new URL(req.url).searchParams));
+    const { productId, type, from, to } = stockMovementsQuerySchema.parse(Object.fromEntries(new URL(req.url).searchParams));
     const rows = await prisma.stockMovement.findMany({
-      where: { productId, createdAt: from || to ? { gte: from, lte: to } : undefined },
+      where: { productId, type, createdAt: from || to ? { gte: from, lte: to } : undefined },
       orderBy: { createdAt: "desc" },
-      take: LIMIT,
+      take: type ? RECEIPT_LIMIT : LIMIT,
       include: { product: { select: { name: true } }, staff: { select: { name: true } } },
     });
     const body: StockMovementDTO[] = rows.map(toStockMovementDTO);

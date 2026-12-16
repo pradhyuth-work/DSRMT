@@ -550,6 +550,7 @@ export const schemeSavingsQuerySchema = z.object({
 
 export const stockMovementsQuerySchema = z.object({
   productId: id.optional(),
+  type: z.literal("RECEIVE").optional(),
   from: dateStr.optional(),
   to: dateStr.optional(),
 });

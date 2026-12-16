@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ArrowDownCircle, History, PackagePlus, ReceiptText, Trash2 } from "lucide-react";
+import { ArrowDownCircle, Download, History, Loader2, PackagePlus, ReceiptText, Trash2 } from "lucide-react";
 import type { ProductDTO, PurchaseDTO, StockMovementDTO, SupplierDTO } from "@/lib/types";
 import { formatMoney } from "@/lib/money";
 import { PageHead } from "./billing-ui";
@@ -32,18 +32,29 @@ export default function InventoryInwarding({
   const [rangedMovements, setRangedMovements] = useState<StockMovementDTO[] | null>(null);
   const [movementsError, setMovementsError] = useState<string | null>(null);
 
+  // Always ask for receipts alone, all time included: the dashboard's recent log is capped
+  // across every kind of movement, so older receipts fall off it.
   const loadRanged = useCallback(async () => {
-    if (!range.from && !range.to) {
-      setRangedMovements(null);
-      return;
-    }
     try {
-      setRangedMovements(await api.stockMovements(range));
+      setRangedMovements(await api.stockMovements({ ...range, type: "RECEIVE" }));
       setMovementsError(null);
     } catch (err) {
       setMovementsError(err instanceof Error ? err.message : "Failed to load inward history");
     }
   }, [range]);
+
+  const [downloading, setDownloading] = useState(false);
+  async function downloadCsv() {
+    setDownloading(true);
+    setMovementsError(null);
+    try {
+      await api.downloadInwardCsv(range);
+    } catch (err) {
+      setMovementsError(err instanceof Error ? err.message : "Failed to download CSV");
+    } finally {
+      setDownloading(false);
+    }
+  }
 
   useEffect(() => {
     void loadRanged();
@@ -81,7 +92,7 @@ export default function InventoryInwarding({
 
   async function done(text: string) {
     setMessage({ kind: "success", text });
-    await Promise.all([onSaved(), loadPurchases(), loadSuppliers()]);
+    await Promise.all([onSaved(), loadRanged(), loadPurchases(), loadSuppliers()]);
   }
 
   async function remove(p: PurchaseDTO) {
@@ -89,7 +100,6 @@ export default function InventoryInwarding({
     try {
       await api.deletePurchase(p.id);
       await done(`Bill ${p.invoiceNo} deleted and its stock taken back out`);
-      await loadRanged();
     } catch (err) {
       setMessage({ kind: "error", text: err instanceof Error ? err.message : "Could not delete the bill" });
     }
@@ -150,7 +160,13 @@ export default function InventoryInwarding({
           <h2 className="flex items-center gap-2 font-semibold">
             <History className="h-4 w-4 text-primary" /> Inward history
           </h2>
-          <DateRangeFilter value={range} onChange={setRange} />
+          <div className="flex flex-wrap items-center gap-2">
+            <DateRangeFilter value={range} onChange={setRange} />
+            <button type="button" className="btn btn-secondary" onClick={() => void downloadCsv()} disabled={downloading}>
+              {downloading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+              Download CSV
+            </button>
+          </div>
         </div>
         {movementsError && (
           <div className="px-5 py-3">

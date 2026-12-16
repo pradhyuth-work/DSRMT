@@ -507,6 +507,7 @@ export interface StockMovementDTO {
 
 export interface StockMovementsQuery {
   productId?: string;
+  type?: "RECEIVE";
   from?: string;
   to?: string;
 }

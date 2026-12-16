@@ -349,6 +349,8 @@ export const api = {
   deleteProduct: (id: string) => request<{ ok: true }>(`/api/products/${enc(id)}`, { method: "DELETE" }),
   stockMovements: (query?: StockMovementsQuery) => request<StockMovementDTO[]>(`/api/stock-movements${qs(query)}`),
 
+  downloadInwardCsv: (query?: StockMovementsQuery) => downloadFile(`/api/stock-movements/csv${qs(query)}`, "inward-history.csv"),
+
   outlets: () => request<OutletDTO[]>("/api/outlets"),
   bulkCreateOutlets: (input: BulkOutletInput) => post<BulkOutletResponse>("/api/outlets/bulk-create", input),
   updateOutlet: (id: string, input: UpdateOutletInput) => patch<OutletDTO>(`/api/outlets/${enc(id)}`, input),
