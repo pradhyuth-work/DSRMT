@@ -62,9 +62,10 @@ export async function loadInvoiceView(id: string) {
   const discount = gap >= 1 ? gap : 0;
   const round = round2n(net - (subTotal + sumTax - discount));
   const rate0 = rows[0]?.gst ?? 40;
-  const addr = [o.address, [o.city, o.pincode].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+  const delivery = [o.address, [o.city, o.pincode].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+  const addr = o.billingAddress ? [o.billingAddress, [o.billingCity, o.billingPincode].filter(Boolean).join(" ")].filter(Boolean).join(", ") : delivery;
   const when = inv.billedAt ?? inv.createdAt;
-  const ship = inv.shipToAddress ? { name: inv.shipToName || o.name, addr: [inv.shipToAddress, [inv.shipToCity, inv.shipToPincode].filter(Boolean).join(" ")].filter(Boolean).join(", "), different: true } : { name: o.name, addr, different: false };
+  const ship = inv.shipToAddress ? { name: inv.shipToName || o.name, addr: [inv.shipToAddress, [inv.shipToCity, inv.shipToPincode].filter(Boolean).join(" ")].filter(Boolean).join(", "), different: true } : { name: o.name, addr: delivery, different: !!o.billingAddress };
   // One summary row per GST rate (a bill can mix 40% cigarettes with 5% / 18% items).
   const slabMap = new Map<number, { rate: number; saleVal: number; tax: number }>();
   for (const r of rows) {

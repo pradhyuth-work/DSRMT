@@ -766,11 +766,16 @@ function EditOutletForm({ outlet, routes, onDone }: { outlet: OutletDTO; routes:
   const [address, setAddress] = useState(outlet.address);
   const [gstNumber, setGstNumber] = useState(outlet.gstNumber ?? "");
   const [pincode, setPincode] = useState(outlet.pincode ?? "");
+  const [billingAddress, setBillingAddress] = useState(outlet.billingAddress ?? "");
+  const [billingCity, setBillingCity] = useState(outlet.billingCity ?? "");
+  const [billingPincode, setBillingPincode] = useState(outlet.billingPincode ?? "");
   const [routeId, setRouteId] = useState(outlet.routeId ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const valid = name.trim().length > 0 && (pincode === "" || /^[0-9]{6}$/.test(pincode));
+  const valid = name.trim().length > 0 && (pincode === "" || /^[0-9]{6}$/.test(pincode)) &&
+    // The billing address is all three or none.
+    ([billingAddress, billingCity, billingPincode].every((v) => !v.trim()) || (!!billingAddress.trim() && billingCity.trim().length >= 3 && /^[0-9]{6}$/.test(billingPincode)));
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -784,6 +789,9 @@ function EditOutletForm({ outlet, routes, onDone }: { outlet: OutletDTO; routes:
         address: address.trim(),
         gstNumber: gstNumber.trim() ? gstNumber.trim().toUpperCase() : null,
         pincode: pincode || null,
+        billingAddress: billingAddress.trim() || null,
+        billingCity: billingCity.trim() || null,
+        billingPincode: billingPincode || null,
         routeId: routeId || null,
       });
       await onDone(`${name.trim()} updated`);
@@ -829,6 +837,15 @@ function EditOutletForm({ outlet, routes, onDone }: { outlet: OutletDTO; routes:
           placeholder="6 digits, e.g. 560087"
           maxLength={6}
         />
+      </div>
+      <div className="space-y-2 rounded-lg border border-border p-3">
+        <p className="text-sm font-medium">GST registered address</p>
+        <p className="text-xs text-muted-foreground">Fill only if the GSTIN is from another state. The address above stays the delivery address.</p>
+        <div><label className="label" htmlFor="eo-baddr">Address</label><input id="eo-baddr" className="input" value={billingAddress} onChange={(e) => setBillingAddress(e.target.value)} maxLength={100} /></div>
+        <div className="grid grid-cols-2 gap-2">
+          <div><label className="label" htmlFor="eo-bcity">City</label><input id="eo-bcity" className="input" value={billingCity} onChange={(e) => setBillingCity(e.target.value)} maxLength={50} /></div>
+          <div><label className="label" htmlFor="eo-bpin">Pincode</label><input id="eo-bpin" className="input" inputMode="numeric" value={billingPincode} onChange={(e) => setBillingPincode(e.target.value.replace(/\D/g, "").slice(0, 6))} maxLength={6} /></div>
+        </div>
       </div>
       <div>
         <label className="label" htmlFor="eo-route">Route</label>

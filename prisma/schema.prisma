@@ -133,6 +133,10 @@ model Outlet {
   /// Needed for the e-invoice buyer block (the IRP rejects a buyer without them).
   pincode   String?
   city      String?
+  /// Address registered under the GSTIN, only when goods are delivered in another state.
+  billingAddress String?
+  billingCity    String?
+  billingPincode String?
   /// Created at the POS; stays flagged until an admin reviews it.
   pendingReview Boolean @default(false)
   routeId   String?

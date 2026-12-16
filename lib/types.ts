@@ -66,6 +66,9 @@ export interface OutletDTO {
   address: string;
   gstNumber: string | null;
   pincode: string | null;
+  billingAddress?: string | null;
+  billingCity?: string | null;
+  billingPincode?: string | null;
   /** Made at the POS and not yet approved by an admin. */
   pendingReview?: boolean;
   routeId: string | null;
@@ -110,6 +113,10 @@ export interface UpdateOutletInput {
   gstNumber?: string | null;
   /** 6 digits, or null/blank to clear. */
   pincode?: string | null;
+  /** GST registered address; blank to clear. */
+  billingAddress?: string | null;
+  billingCity?: string | null;
+  billingPincode?: string | null;
   routeId?: string | null;
 }
 

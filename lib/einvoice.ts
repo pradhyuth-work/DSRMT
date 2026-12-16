@@ -77,6 +77,11 @@ export function buildEinvoice(inv: EinvoiceSource): EinvoiceResult {
   const shipTo = inv.shipToAddress && inv.shipToPincode && inv.shipToState ? { name: inv.shipToName || o.name, addr: inv.shipToAddress, city: inv.shipToCity ?? "", pin: inv.shipToPincode, state: inv.shipToState } : null;
   const posState = shipTo ? shipTo.state : supplyState(gstin, o.pincode);
   const intra = posState === SELLER.stateCode;
+  // The buyer block is the registered address; the outlet's own address is where the goods go.
+  const bill = o.billingAddress && o.billingCity && o.billingPincode ? { addr: o.billingAddress, city: o.billingCity, pin: o.billingPincode } : null;
+  if (!bill && posState !== buyerState) {
+    return { invoiceNumber: number, json: null, errors: [`Outlet "${o.name}": GSTIN is from state ${buyerState} but delivery is in ${posState}. Add the GST registered (billing) address under Outlet Ledgers > Edit outlet`], warnings };
+  }
   let assTotal = 0, cgstTotal = 0, sgstTotal = 0, igstTotal = 0;
 
   const items = inv.items.map((it, i) => {
@@ -143,9 +148,9 @@ export function buildEinvoice(inv: EinvoiceSource): EinvoiceResult {
       Gstin: gstin,
       LglNm: clip(o.name, 100),
       Pos: posState,
-      Addr1: clip(o.address, 100),
-      Loc: clip(o.city ?? "", 50),
-      Pin: Number.parseInt(o.pincode!.trim(), 10),
+      Addr1: clip(bill?.addr ?? o.address, 100),
+      Loc: clip(bill?.city ?? o.city ?? "", 50),
+      Pin: Number.parseInt((bill?.pin ?? o.pincode!).trim(), 10),
       Stcd: buyerState,
     },
     ItemList: items,
@@ -164,12 +169,8 @@ export function buildEinvoice(inv: EinvoiceSource): EinvoiceResult {
 
   if (shipTo) {
     doc.ShipDtls = { LglNm: clip(shipTo.name, 100), Addr1: clip(shipTo.addr, 100), Loc: clip(shipTo.city, 50), Pin: Number.parseInt(shipTo.pin, 10), Stcd: shipTo.state };
-    if (posState !== buyerState) warnings.push(`Buyer GSTIN is registered in state ${buyerState} but delivery is in ${posState}: check the buyer's registered address and pincode on the portal.`);
-  } else if (posState !== buyerState) {
-    // Registered in one state, delivered in another: the buyer block keeps the registered state and
-    // the goods go to the delivery address (the outlet's address on file).
+  } else if (bill) {
     doc.ShipDtls = { LglNm: clip(o.name, 100), Addr1: clip(o.address, 100), Loc: clip(o.city ?? "", 50), Pin: Number.parseInt(o.pincode!.trim(), 10), Stcd: posState };
-    warnings.push(`Buyer GSTIN is registered in state ${buyerState} but delivery is in ${posState}: the portal checks the buyer's pincode against the GSTIN state, so the buyer block needs the registered address — confirm in the sandbox`);
   }
 
   if (needsEwb) {
