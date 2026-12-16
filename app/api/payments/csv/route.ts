@@ -6,7 +6,8 @@ import { formatMoney } from "@/lib/money";
 
 export const dynamic = "force-dynamic";
 
-const LIMIT = 300;
+// High enough to hold the whole history: a lower cap silently dropped older bounced cheques and cut the totals.
+const LIMIT = 5000;
 
 /**
  * Downloads the currently-filtered payments list as CSV — same outletId/staffId/from/to

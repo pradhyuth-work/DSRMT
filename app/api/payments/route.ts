@@ -10,7 +10,8 @@ import type { CreatePaymentResponse, PaymentAllocation, PaymentDTO } from "@/lib
 
 export const dynamic = "force-dynamic";
 
-const LIMIT = 300;
+// High enough to hold the whole history: a lower cap silently dropped older bounced cheques and cut the totals.
+const LIMIT = 5000;
 
 /**
  * Lists payment collections, newest first. Admin sees everyone's and can filter by
