@@ -3,7 +3,9 @@ import "./globals.css";
 import "./enhance.css";
 import "./ticket.css";
 import "./billing.css";
+import "./motion.css";
 import Enhance from "@/components/dashboard/Enhance";
+import Motion from "@/components/dashboard/Motion";
 
 export const metadata: Metadata = {
   title: "Varasidhi MT — Billing & Dispatch",
@@ -16,6 +18,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en">
       <body>
         <Enhance />
+        <Motion />
         {children}
       </body>
     </html>
