@@ -87,12 +87,6 @@ export function startMotion(cfg: MotionConfig): () => void {
   const expand = (el: Element) =>
     play(el, [{ clipPath: "inset(0 0 100% 0)", opacity: 0.4 }, { clipPath: "inset(0 0 0 0)", opacity: 1 }], 240);
 
-  const loading = new WeakSet<Element>();
-  const shimmer = (el: Element) => {
-    if (loading.has(el) || !/^\s*(Loading|Reading)[^]*…\s*$/.test(el.textContent || "") || (el.textContent || "").length > 90) return;
-    loading.add(el);
-    play(el, [{ opacity: 1 }, { opacity: 0.45 }, { opacity: 1 }], 1200, { iterations: Infinity, easing: "ease-in-out" });
-  };
 
   const toast = (el: Element) => {
     if (!cfg.toast) return;
@@ -114,7 +108,6 @@ export function startMotion(cfg: MotionConfig): () => void {
     each(el, cfg.menus, menu);
     each(el, cfg.expands, expand);
     if (cfg.toast) each(el, cfg.toast.selector, toast);
-    each(el, "p, td, span, div, h3", (n) => { if (n.childElementCount <= 1) shimmer(n); });
   };
 
   const observer = new MutationObserver((records) => {

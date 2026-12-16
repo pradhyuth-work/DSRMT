@@ -215,8 +215,9 @@ export default function OrdersView({
     setMessage(null);
     try {
       await action();
-      setMessage({ kind: "success", text: success });
+      // Reload first, so the message never sits above the old switch and prices.
       await onSaved();
+      setMessage({ kind: "success", text: success });
     } catch (err) {
       setMessage({ kind: "error", text: err instanceof Error ? err.message : "Something went wrong" });
     } finally {
@@ -393,7 +394,7 @@ export default function OrdersView({
                               void run(
                                 o.id,
                                 () => api.toggleScheme(o.id, i.productId, !i.hasScheme),
-                                `${i.productName} on ${orderLabel(o)} switched to ${!i.hasScheme ? "scheme" : "normal"} pricing`,
+                                `${i.productName} on ${orderLabel(o).replace("This", "this")} switched to ${!i.hasScheme ? "scheme" : "normal"} pricing`,
                               )
                             }
                             title={
