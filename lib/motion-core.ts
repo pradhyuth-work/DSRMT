@@ -30,6 +30,8 @@ export function startMotion(cfg: MotionConfig): () => void {
       document.querySelectorAll<HTMLElement>(group).forEach((g) => {
         const a = g.querySelector<HTMLElement>(on);
         if (!a || !a.offsetWidth) return;
+        // The group must be the reference box before measuring, or the offsets are relative to the panel around it.
+        if (getComputedStyle(g).position === "static") g.style.position = "relative";
         const next = `${a.offsetLeft}px|${a.offsetTop}px|${a.offsetWidth}px|${a.offsetHeight}px`;
         if (g.dataset.glide === next) return;
         const [x, y, w, h] = next.split("|");
