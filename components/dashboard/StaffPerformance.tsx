@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { BadgePercent, Banknote, ClipboardList, FileText, Landmark, Loader2, Ticket, UserRound } from "lucide-react";
+import { BadgePercent, Banknote, ClipboardList, FileText, Landmark, Ticket, UserRound } from "lucide-react";
 import type { StaffPerformance } from "@/lib/types";
 import { formatMoney } from "@/lib/money";
 import { api } from "./api-client";
-import { Alert, EmptyState, PAGE_SIZE, Pagination, usePagination } from "./ui";
+import { Alert, EmptyState, PAGE_SIZE, Pagination, usePagination, Skeleton } from "./ui";
 import { DateRangeFilter, type DateRange } from "./date-range";
 
 /** Sales figures are dated by the order; collections by the payment — so filtering to a
@@ -39,9 +39,7 @@ export default function StaffPerformanceView() {
       {error && <Alert kind="error">{error}</Alert>}
 
       {!rows ? (
-        <div className="flex items-center justify-center gap-2 py-16 text-muted-foreground">
-          <Loader2 className="h-5 w-5 animate-spin" /> Loading…
-        </div>
+        <Skeleton rows={6} />
       ) : rows.length === 0 ? (
         <div className="card"><EmptyState>No staff members yet.</EmptyState></div>
       ) : (

@@ -5,7 +5,7 @@ import { Download, IndianRupee, Loader2, PiggyBank, Tag } from "lucide-react";
 import type { OutletDTO, ProductDTO, SchemeSavingsBillRow, SchemeSavingsBreakdownRow, SchemeSavingsResponse, StaffDTO } from "@/lib/types";
 import { formatMoney } from "@/lib/money";
 import { api } from "./api-client";
-import { Alert, EmptyState, Modal, PAGE_SIZE, Pagination, StatCard, formatDate, usePagination } from "./ui";
+import { Alert, EmptyState, Modal, PAGE_SIZE, Pagination, StatCard, formatDate, usePagination, Skeleton } from "./ui";
 import { DateRangeFilter, type DateRange } from "./date-range";
 import { Combobox } from "./Combobox";
 
@@ -146,9 +146,7 @@ export default function SchemeSavings({ outlets, products, staff }: { outlets: O
       </div>
 
       {loading && !report ? (
-        <div className="flex items-center justify-center gap-2 py-16 text-muted-foreground">
-          <Loader2 className="h-5 w-5 animate-spin" /> Loading…
-        </div>
+        <Skeleton rows={6} />
       ) : !report ? null : view === "bills" ? (
         <BillsTable bills={report.bills} onSelect={setSelectedBill} />
       ) : (

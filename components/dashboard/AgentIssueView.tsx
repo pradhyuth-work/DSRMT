@@ -5,7 +5,7 @@ import { AlertTriangle, Loader2, PackageCheck, Plus, Trash2 } from "lucide-react
 import type { AgentBalanceDTO, AgentIssueDTO } from "@/lib/types";
 import { formatMoney, round2 } from "@/lib/money";
 import { api } from "./api-client";
-import { Alert, EmptyState, PAGE_SIZE, Pagination, formatDate, usePagination } from "./ui";
+import { Alert, EmptyState, PAGE_SIZE, Pagination, formatDate, usePagination, Skeleton } from "./ui";
 import { Combobox } from "./Combobox";
 import type { DashboardData } from "./Dashboard";
 
@@ -266,9 +266,7 @@ export default function AgentIssueView({ data, onSaved }: { data: DashboardData;
           <h2 className="font-semibold">Recent issues</h2>
         </div>
         {!issues ? (
-          <div className="flex items-center justify-center gap-2 py-12 text-muted-foreground">
-            <Loader2 className="h-5 w-5 animate-spin" /> Loading…
-          </div>
+          <Skeleton rows={4} />
         ) : issues.length === 0 ? (
           <EmptyState>Nothing has been issued to an agent yet.</EmptyState>
         ) : (

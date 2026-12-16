@@ -12,6 +12,8 @@ export default function Motion() {
     popovers: "body > div.z-50.max-h-64",
     menus: "div.fixed.inset-x-0.z-40.overflow-y-auto",
     expands: "[data-expand]",
+    glides: [{ group: '[aria-label="Switch mode"]', on: '[aria-pressed="true"]' }],
+    magnetic: ".btn-primary",
   }), []);
   return null;
 }

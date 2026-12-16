@@ -21,7 +21,7 @@ import {
 import type { AuthUser, BalanceAdjustmentDTO, BalanceAdjustmentMode, OutletDTO, OutletLedger, ReportsResponse, RouteDTO, StaffDTO } from "@/lib/types";
 import { formatMoney, round2 } from "@/lib/money";
 import { api } from "./api-client";
-import { Alert, DaysOutstandingBadge, EmptyState, Modal, PAGE_SIZE, Pagination, formatDate, usePagination } from "./ui";
+import { Alert, DaysOutstandingBadge, EmptyState, Modal, PAGE_SIZE, Pagination, formatDate, usePagination, Skeleton } from "./ui";
 import { CollectPaymentForm } from "./payment-form";
 import RoutesManager from "./RoutesManager";
 import BulkOutletModal from "./BulkOutletModal";
@@ -557,9 +557,7 @@ export default function OutletLedgers({
       <Modal open={showingHistory} title="Balance correction history" onClose={() => setShowingHistory(false)}>
         {historyError && <Alert kind="error">{historyError}</Alert>}
         {!history && !historyError ? (
-          <div className="flex items-center justify-center gap-2 py-10 text-muted-foreground">
-            <Loader2 className="h-5 w-5 animate-spin" /> Loading…
-          </div>
+          <Skeleton rows={4} />
         ) : history && history.length === 0 ? (
           <EmptyState>No corrections have been made yet.</EmptyState>
         ) : history ? (

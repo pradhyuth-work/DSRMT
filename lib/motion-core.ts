@@ -12,6 +12,9 @@ export interface MotionConfig {
   figures?: string;            // headline numbers
   navActive?: string;          // attribute selector of the current tab
   toast?: { selector: string; life: number };
+  glides?: { group: string; on: string }[]; // two-way / segmented toggles whose pill slides
+  magnetic?: string;                        // main buttons that lean toward the finger or pointer
+  loaders?: string;                         // loading blocks that hide (rather than unmount) when done
 }
 
 const OUT = "cubic-bezier(0.23, 1, 0.32, 1)";
@@ -19,9 +22,64 @@ const OUT = "cubic-bezier(0.23, 1, 0.32, 1)";
 export function startMotion(cfg: MotionConfig): () => void {
   const noop = () => {};
   document.addEventListener("touchstart", noop, { passive: true }); // lets iPhones show :active presses
+  // Gliding pill: only measures the pressed option; CSS draws and moves the pill.
+  let frame = 0;
+  const place = () => {
+    frame = 0;
+    (cfg.glides || []).forEach(({ group, on }) => {
+      document.querySelectorAll<HTMLElement>(group).forEach((g) => {
+        const a = g.querySelector<HTMLElement>(on);
+        if (!a || !a.offsetWidth) return;
+        const next = `${a.offsetLeft}px|${a.offsetTop}px|${a.offsetWidth}px|${a.offsetHeight}px`;
+        if (g.dataset.glide === next) return;
+        const [x, y, w, h] = next.split("|");
+        g.style.setProperty("--gx", x); g.style.setProperty("--gy", y);
+        g.style.setProperty("--gw", w); g.style.setProperty("--gh", h);
+        g.dataset.glide = next;
+      });
+    });
+  };
+  const schedule = () => { if (!frame) frame = requestAnimationFrame(place); };
+  const glideWatch = new MutationObserver(schedule);
+  glideWatch.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-pressed", "class", "hidden"] });
+  window.addEventListener("resize", schedule);
+  document.fonts?.ready.then(schedule);
+  schedule();
+  const stopGlide = () => { glideWatch.disconnect(); window.removeEventListener("resize", schedule); cancelAnimationFrame(frame); };
+
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    return () => document.removeEventListener("touchstart", noop);
+    return () => { stopGlide(); document.removeEventListener("touchstart", noop); };
   }
+
+  // Magnetic main buttons: lean toward the finger on a tap, follow a mouse while over them.
+  const magnet = (e: Event) => (cfg.magnetic ? (e.target as Element).closest?.<HTMLButtonElement>(cfg.magnetic) : null);
+  const pull = (b: Element, e: PointerEvent) => {
+    const r = b.getBoundingClientRect();
+    const part = (v: number) => Math.max(-1, Math.min(1, v));
+    return `${(part((e.clientX - r.left - r.width / 2) / (r.width / 2)) * 6).toFixed(1)}px ${(part((e.clientY - r.top - r.height / 2) / (r.height / 2)) * 4).toFixed(1)}px`;
+  };
+  const held = new WeakMap<Element, Animation>();
+  const hold = (b: Element, to: string) => {
+    const next = b.animate([{ translate: to }], { duration: 160, easing: OUT, fill: "forwards" });
+    held.get(b)?.cancel();
+    held.set(b, next);
+  };
+  const onDown = (e: PointerEvent) => {
+    const b = magnet(e);
+    if (!b || b.disabled || e.pointerType === "mouse") return;
+    play(b, [{ translate: "0px 0px" }, { translate: pull(b, e), offset: 0.35 }, { translate: "0px 0px" }], 380);
+  };
+  const onMove = (e: PointerEvent) => {
+    const b = e.pointerType === "mouse" ? magnet(e) : null;
+    if (b && !b.disabled) hold(b, pull(b, e));
+  };
+  const onOut = (e: PointerEvent) => {
+    const b = magnet(e);
+    if (b && held.has(b) && !b.contains(e.relatedTarget as Node | null)) hold(b, "0px 0px");
+  };
+  document.addEventListener("pointerdown", onDown, { passive: true });
+  document.addEventListener("pointermove", onMove, { passive: true });
+  document.addEventListener("pointerout", onOut, { passive: true });
 
   const play = (el: Element, frames: Keyframe[], duration: number, extra: KeyframeAnimationOptions = {}) =>
     el.animate(frames, { duration, easing: OUT, ...extra });
@@ -118,6 +176,12 @@ export function startMotion(cfg: MotionConfig): () => void {
       if (!target) continue;
       if (r.type === "attributes") {
         if (r.attributeName === "hidden") {
+          // Skeleton handoff for loaders that are hidden when the data lands.
+          if (cfg.loaders && r.oldValue === null && (target as HTMLElement).hidden && target.matches(cfg.loaders)) {
+            for (let n = target.nextElementSibling; n; n = n.nextElementSibling) {
+              if (!(n as HTMLElement).hidden) play(n, [{ opacity: 0, filter: "blur(4px)" }, { opacity: 1, filter: "blur(0px)" }], 280);
+            }
+          }
           if (r.oldValue !== null && !(target as HTMLElement).hidden) {
             appeared(target);
             const icon = target.querySelector(".status-icon.success");
@@ -161,6 +225,10 @@ export function startMotion(cfg: MotionConfig): () => void {
   document.addEventListener("toggle", onToggle, true);
 
   return () => {
+    stopGlide();
+    document.removeEventListener("pointerdown", onDown);
+    document.removeEventListener("pointermove", onMove);
+    document.removeEventListener("pointerout", onOut);
     observer.disconnect();
     document.removeEventListener("touchstart", noop);
     document.removeEventListener("click", onClick, true);

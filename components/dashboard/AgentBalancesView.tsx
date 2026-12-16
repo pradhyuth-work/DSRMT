@@ -5,7 +5,7 @@ import { Boxes, CheckCircle2, Clock, IndianRupee, Loader2 } from "lucide-react";
 import type { AgentBalanceDTO, AgentLedgerEntryDTO, AuthUser } from "@/lib/types";
 import { formatMoney, round2 } from "@/lib/money";
 import { api } from "./api-client";
-import { Alert, DaysOutstandingBadge, EmptyState, PAGE_SIZE, Pagination, StatCard, formatDate, usePagination } from "./ui";
+import { Alert, DaysOutstandingBadge, EmptyState, PAGE_SIZE, Pagination, StatCard, formatDate, usePagination, Skeleton } from "./ui";
 import { Combobox } from "./Combobox";
 
 /**
@@ -131,9 +131,7 @@ export default function AgentBalancesView({ user, onSaved }: { user: AuthUser; o
     return loadError ? (
       <Alert kind="error">{loadError}</Alert>
     ) : (
-      <div className="flex items-center justify-center gap-2 py-16 text-muted-foreground">
-        <Loader2 className="h-5 w-5 animate-spin" /> Loading…
-      </div>
+      <Skeleton rows={6} />
     );
   }
 
@@ -347,9 +345,7 @@ export default function AgentBalancesView({ user, onSaved }: { user: AuthUser; o
               <h2 className="font-semibold">Ledger</h2>
             </div>
             {!ledger ? (
-              <div className="flex items-center justify-center gap-2 py-12 text-muted-foreground">
-                <Loader2 className="h-5 w-5 animate-spin" /> Loading…
-              </div>
+              <Skeleton rows={4} />
             ) : ledger.length === 0 ? (
               <EmptyState>No activity yet.</EmptyState>
             ) : (

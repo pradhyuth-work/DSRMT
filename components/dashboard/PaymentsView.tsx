@@ -5,7 +5,7 @@ import { AlertTriangle, Download, HandCoins, History, Loader2, RotateCcw, Search
 import type { AuthUser, BounceChequeResponse, ChequeEventDTO, OutletDTO, PaymentDTO, ReflectChequeResponse, StaffDTO } from "@/lib/types";
 import { CHEQUE_BOUNCE_FEE, formatMoney, round2 } from "@/lib/money";
 import { api } from "./api-client";
-import { Alert, EmptyState, Modal, PAGE_SIZE, Pagination, StatCard, formatDate, usePagination } from "./ui";
+import { Alert, EmptyState, Modal, PAGE_SIZE, Pagination, StatCard, formatDate, usePagination, Skeleton } from "./ui";
 import { DateRangeFilter, type DateRange } from "./date-range";
 import { CollectPaymentForm, type CollectPaymentTarget } from "./payment-form";
 import { Combobox } from "./Combobox";
@@ -215,9 +215,7 @@ export default function PaymentsView({ user, outlets, staff }: { user: AuthUser;
 
       <div className="card overflow-hidden">
         {loading && !payments ? (
-          <div className="flex items-center justify-center gap-2 py-16 text-muted-foreground">
-            <Loader2 className="h-5 w-5 animate-spin" /> Loading…
-          </div>
+          <Skeleton rows={6} />
         ) : (
           <div className="overflow-x-auto">
             <table className="min-w-full divide-y divide-border">
@@ -590,9 +588,7 @@ function ChequeHistory({ line }: { line: PaymentLine }) {
       </p>
       {error && <Alert kind="error">{error}</Alert>}
       {!events && !error && (
-        <div className="flex items-center justify-center gap-2 py-6 text-muted-foreground">
-          <Loader2 className="h-4 w-4 animate-spin" /> Loading…
-        </div>
+        <Skeleton rows={2} />
       )}
       {events && events.length === 0 && <EmptyState>This cheque has never bounced.</EmptyState>}
       {events && events.length > 0 && (

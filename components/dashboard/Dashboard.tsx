@@ -13,7 +13,6 @@ import {
   ChevronRight,
   ClipboardList,
   IndianRupee,
-  Loader2,
   LogOut,
   Menu,
   Package,
@@ -48,7 +47,7 @@ import type {
 import { formatMoney } from "@/lib/money";
 import { api, setUnauthorizedHandler } from "./api-client";
 import { clearToken, getToken, setToken } from "./session";
-import { Alert, StatCard } from "./ui";
+import { Alert, StatCard, Skeleton } from "./ui";
 import { BrandTile } from "./BrandMark";
 import LoginScreen from "./LoginScreen";
 import SaleForm from "./SaleForm";
@@ -725,9 +724,7 @@ export default function Dashboard() {
 
             {!data ? (
               !error && (
-                <div className="flex items-center justify-center gap-2 py-20 text-muted-foreground">
-                  <Loader2 className="h-5 w-5 animate-spin" /> Loading…
-                </div>
+                <Skeleton rows={6} />
               )
             ) : billingMode ? (
               <BillingMode data={data} user={user} onSaved={refresh} focusOrderId={billFocusId} tab={billTab} />

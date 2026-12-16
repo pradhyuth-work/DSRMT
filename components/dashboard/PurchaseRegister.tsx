@@ -6,7 +6,7 @@ import type { PurchaseDTO, PurchaseUpdateInput } from "@/lib/types";
 import { formatMoney, round2 } from "@/lib/money";
 import { UNIT_LABEL, perLabel, purchaseLine, ratePerBase, totalAtRate, type QtyUnit } from "@/lib/purchase";
 import { ApiRequestError, api } from "./api-client";
-import { Alert, EmptyState, Modal, PAGE_SIZE, Pagination, usePagination } from "./ui";
+import { Alert, EmptyState, Modal, PAGE_SIZE, Pagination, usePagination, Skeleton } from "./ui";
 import { DateRangeFilter, type DateRange } from "./date-range";
 import { PageHead, Tiles } from "./billing-ui";
 
@@ -107,7 +107,7 @@ export default function PurchaseRegister({ onSaved }: { onSaved: () => Promise<v
 
       <div className="card">
         {loading ? (
-          <div className="flex items-center gap-2 px-5 py-6 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</div>
+          <Skeleton />
         ) : shown.length === 0 ? (
           <EmptyState>No purchase bills in this range.</EmptyState>
         ) : (

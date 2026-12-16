@@ -288,3 +288,15 @@ export function Pagination({
 export function formatDate(iso: string): string {
   return new Date(iso).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" });
 }
+
+/** Placeholder rows in place of a spinner, so the data lands where the eye already is. */
+export function Skeleton({ rows = 4 }: { rows?: number }) {
+  return (
+    <div role="status" className="w-full space-y-3 p-4">
+      <span className="sr-only">Loading…</span>
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i} aria-hidden="true" className="skel h-11" style={{ width: `${100 - (i % 3) * 9}%` }} />
+      ))}
+    </div>
+  );
+}

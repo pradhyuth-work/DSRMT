@@ -1,11 +1,11 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, HandCoins, Loader2, Search } from "lucide-react";
+import { ChevronDown, ChevronRight, HandCoins, Search } from "lucide-react";
 import type { AuthUser, OutletCreditDTO } from "@/lib/types";
 import { formatMoney, round2 } from "@/lib/money";
 import { api } from "./api-client";
-import { Alert, DaysOutstandingBadge, EmptyState, Modal, PAGE_SIZE, Pagination, formatDate, usePagination } from "./ui";
+import { Alert, DaysOutstandingBadge, EmptyState, Modal, PAGE_SIZE, Pagination, formatDate, usePagination, Skeleton } from "./ui";
 import { Combobox } from "./Combobox";
 import { CollectPaymentForm } from "./payment-form";
 import { LedgerTable } from "./OutletLedgers";
@@ -139,9 +139,7 @@ export default function OutletsInCreditView({ user }: { user: AuthUser }) {
 
       <div className="card overflow-hidden">
         {!rows ? (
-          <div className="flex items-center justify-center gap-2 py-16 text-muted-foreground">
-            <Loader2 className="h-5 w-5 animate-spin" /> Loading…
-          </div>
+          <Skeleton rows={6} />
         ) : (
           <div className="overflow-x-auto">
             <table className="min-w-full divide-y divide-border">

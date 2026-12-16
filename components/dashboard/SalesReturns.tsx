@@ -5,7 +5,7 @@ import { ArrowLeft, Download, Loader2, Printer } from "lucide-react";
 import type { CreditNoteDTO, CreditPreviewDTO, ReturnableDTO } from "@/lib/types";
 import { formatMoney } from "@/lib/money";
 import { api } from "./api-client";
-import { Alert, EmptyState, formatDate } from "./ui";
+import { Alert, EmptyState, formatDate, Skeleton } from "./ui";
 import { Chip, PageHead } from "./billing-ui";
 import type { DashboardData } from "./Dashboard";
 
@@ -160,7 +160,7 @@ export default function SalesReturns({ data, onSaved }: { data: DashboardData; o
           </div>
           <div className="card divide-y divide-border">
             <h3 className="px-4 py-3 text-lg font-semibold">Credit notes</h3>
-            {notes === null ? <EmptyState>Loading…</EmptyState> : notes.length === 0 ? <EmptyState>None yet. The first will be MTC-3.</EmptyState> : notes.map(row)}
+            {notes === null ? <Skeleton rows={3} /> : notes.length === 0 ? <EmptyState>None yet. The first will be MTC-3.</EmptyState> : notes.map(row)}
           </div>
         </>
       )}

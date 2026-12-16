@@ -4,7 +4,7 @@ import { useState } from "react";
 import { FileCheck, Loader2 } from "lucide-react";
 import type { EInvoiceDTO, EInvoiceListDTO, OrderDTO } from "@/lib/types";
 import { api } from "./api-client";
-import { Alert } from "./ui";
+import { Alert, Skeleton } from "./ui";
 
 const EWB_LIMIT = 50_000;
 const CANCEL_REASONS = [["2", "Data entry mistake"], ["3", "Order cancelled"], ["1", "Duplicate"], ["4", "Other"]] as const;
@@ -73,7 +73,7 @@ export function IrnPanel({ order, gstin, list, loadError, isAdmin, onChanged }: 
 
   let body: React.ReactNode;
   if (loadError) body = <Alert kind="error">{loadError}</Alert>;
-  else if (!list) body = <p className="text-sm text-muted-foreground">Loading…</p>;
+  else if (!list) body = <Skeleton rows={2} />;
   else if (!r && !gstin) body = <p className="text-sm">No GSTIN on this outlet: a B2C bill, so no IRN is needed.{order.totalAmount > EWB_LIMIT ? " It is over ₹50,000: make its e-way bill on the e-way bill portal." : ""}</p>;
   else if (!list.ready) body = <Alert kind="warning">{list.problem}</Alert>;
   else if (!r && cancelledOrder) body = <p className="text-sm text-muted-foreground">Cancelled invoice: no IRN.</p>;
