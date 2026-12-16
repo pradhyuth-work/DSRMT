@@ -320,8 +320,8 @@ model PaymentCollection {
 
 /// One row per time a cheque is flagged bounced or reflected again — a cheque can go
 /// ACTIVE > BOUNCED > ACTIVE > BOUNCED any number of times, and this is the full history.
-/// amount is the whole cheque; fee is the bounce charge added to the outlet's balance (0 for
-/// a reflect).
+/// amount is the whole cheque; fee is the bounce charge added to the outlet's balance (on a reflect,
+/// how much the charge was changed by: 0 if left alone, negative if removed).
 model ChequeEvent {
   id            String   @id @default(cuid())
   chequeGroupId String

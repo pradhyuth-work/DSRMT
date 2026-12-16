@@ -409,8 +409,7 @@ export default function PaymentsView({ user, outlets, staff }: { user: AuthUser;
 /**
  * Confirmation for Flag bounce / Reflect again, showing what will happen before anything does:
  * which invoices get the money back (or lose it) and the outlet's balance before and after. The
- * outlet balance here is the open-invoice balance the server settles against (the bounce
- * charge is added to the ledger on top of it, and is mentioned separately).
+ * balance shown includes the bounce charge, which can be changed or set to 0 here.
  */
 function ChequeActionDialog({
   line,
@@ -430,6 +429,35 @@ function ChequeActionDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const bounce = mode === "bounce";
+  // The charge box: starts at the standard charge when flagging, and at what was charged when
+  // reflecting. `charged` stays null until that is known (and for cheques with no bounce record).
+  const [chargeText, setChargeText] = useState(bounce ? String(CHEQUE_BOUNCE_FEE) : "");
+  const [charged, setCharged] = useState<number | null>(null);
+  const [chargeLoading, setChargeLoading] = useState(!bounce);
+  const charge = Number(chargeText);
+  const showCharge = bounce || charged !== null;
+  const chargeInvalid = showCharge && (chargeText.trim() === "" || !(charge >= 0 && charge <= 100000));
+  const chargeChange = chargeInvalid || !showCharge ? 0 : round2(charge - (bounce ? 0 : charged ?? 0));
+
+  useEffect(() => {
+    if (bounce || !line.groupId) return;
+    let cancelled = false;
+    api
+      .chequeHistory(line.groupId)
+      .then((events) => {
+        const last = events.find((e) => e.action === "BOUNCED");
+        if (cancelled || !last) return;
+        setCharged(last.fee);
+        setChargeText(String(last.fee));
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setChargeLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [bounce, line.groupId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -449,7 +477,7 @@ function ChequeActionDialog({
   // Shown balance = open invoices + manual adjustments (bounce charges), so it matches the outlet's
   // real amount owed. The overpay check below stays invoice-only, like the server.
   const shownBefore = balance === null ? null : round2(balance + adjustment);
-  const after = shownBefore === null ? null : round2(bounce ? shownBefore + line.amount : shownBefore - line.amount);
+  const after = shownBefore === null ? null : round2((bounce ? shownBefore + line.amount : shownBefore - line.amount) + chargeChange);
   const wouldOverpay = !bounce && balance !== null && balance < line.amount;
 
   async function confirm() {
@@ -458,12 +486,12 @@ function ChequeActionDialog({
     setError(null);
     try {
       if (bounce) {
-        const r: BounceChequeResponse = await api.bounceCheque(line.groupId, { reason: reason.trim() || undefined });
+        const r: BounceChequeResponse = await api.bounceCheque(line.groupId, { reason: reason.trim() || undefined, charge: round2(charge) });
         await onDone(
-          `Cheque #${first.chequeNumber ?? ""} from ${first.outletName} flagged as bounced — ${formatMoney(r.amount)} added back to the balance, plus a ${formatMoney(r.fee)} bounce charge`,
+          `Cheque #${first.chequeNumber ?? ""} from ${first.outletName} flagged as bounced — ${formatMoney(r.amount)} added back to the balance, ${r.fee > 0 ? `plus a ${formatMoney(r.fee)} bounce charge` : "with no bounce charge"}`,
         );
       } else {
-        const r: ReflectChequeResponse = await api.reflectCheque(line.groupId);
+        const r: ReflectChequeResponse = await api.reflectCheque(line.groupId, { charge: showCharge ? round2(charge) : undefined });
         await onDone(`Cheque #${first.chequeNumber ?? ""} from ${first.outletName} reflected again — ${formatMoney(r.amount)} applied`);
       }
     } catch (err) {
@@ -484,8 +512,8 @@ function ChequeActionDialog({
         </p>
         <p className="mt-2">
           {bounce
-            ? `The cheque stops counting as received and the amount is added back to the outlet's outstanding balance. A bounce charge of ${formatMoney(CHEQUE_BOUNCE_FEE)} is also added to the outlet's ledger. Nothing is deleted; you can reflect it again later.`
-            : "Use this once the cheque has been re-presented and cleared. The money is applied to the invoices again and the balance drops. The bounce charge is not refunded."}
+            ? `The cheque stops counting as received and the amount is added back to the outlet's outstanding balance. Any bounce charge below is also added to the outlet's ledger. Nothing is deleted; you can reflect it again later.`
+            : "Use this once the cheque has been re-presented and cleared. The money is applied to the invoices again and the balance drops."}
         </p>
       </div>
 
@@ -532,6 +560,31 @@ function ChequeActionDialog({
         )}
       </div>
 
+      {showCharge && (
+        <div>
+          <label className="label" htmlFor="bounce-charge">{bounce ? "Bounce charge (₹)" : "Bounce charge to keep (₹)"}</label>
+          <div className="flex gap-2">
+            <input
+              id="bounce-charge"
+              className="input min-w-0 flex-1"
+              type="number"
+              inputMode="decimal"
+              min={0}
+              value={chargeText}
+              onChange={(e) => setChargeText(e.target.value)}
+            />
+            <button type="button" className="btn btn-secondary shrink-0" aria-pressed={chargeText === "0"} onClick={() => setChargeText("0")}>
+              No charge
+            </button>
+          </div>
+          {!bounce && charged !== null && (
+            <p className="mt-1.5 text-xs text-muted-foreground">
+              {formatMoney(charged)} was charged when it bounced.
+            </p>
+          )}
+        </div>
+      )}
+
       {bounce && (
         <div>
           <label className="label" htmlFor="bounce-reason">Reason (optional)</label>
@@ -559,7 +612,7 @@ function ChequeActionDialog({
         </button>
         <button
           className={`btn h-12 text-base ${bounce ? "bg-danger-foreground text-background hover:bg-danger-foreground" : "btn-primary"}`}
-          disabled={busy || wouldOverpay}
+          disabled={busy || wouldOverpay || chargeInvalid || chargeLoading}
           onClick={() => void confirm()}
         >
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : bounce ? <AlertTriangle className="h-4 w-4" /> : <RotateCcw className="h-4 w-4" />}
@@ -610,7 +663,11 @@ function ChequeHistory({ line }: { line: PaymentLine }) {
               </div>
               <div className="text-right tabular-nums">
                 <p className="font-semibold">{formatMoney(e.amount)}</p>
-                {e.fee > 0 && <p className="text-xs text-muted-foreground">+ {formatMoney(e.fee)} charge</p>}
+                {e.fee !== 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    {e.fee > 0 ? "+" : "−"} {formatMoney(Math.abs(e.fee))} charge
+                  </p>
+                )}
               </div>
             </li>
           ))}

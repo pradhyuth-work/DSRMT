@@ -370,7 +370,7 @@ export const api = {
   createPayment: (input: CreatePaymentInput) => post<CreatePaymentResponse>("/api/payments", input),
   bounceCheque: (groupId: string, input: BounceChequeInput) =>
     post<BounceChequeResponse>(`/api/cheques/${enc(groupId)}/bounce`, input),
-  reflectCheque: (groupId: string) => post<ReflectChequeResponse>(`/api/cheques/${enc(groupId)}/reflect`, {}),
+  reflectCheque: (groupId: string, input: { charge?: number }) => post<ReflectChequeResponse>(`/api/cheques/${enc(groupId)}/reflect`, input),
   chequeHistory: (groupId: string) => request<ChequeEventDTO[]>(`/api/cheques/${enc(groupId)}`),
   deletePayment: (id: string) => request<{ ok: true }>(`/api/payments/${enc(id)}`, { method: "DELETE" }),
   downloadPaymentsCsv: (query?: PaymentsQuery) => downloadFile(`/api/payments/csv${qs(query)}`, "payments.csv"),

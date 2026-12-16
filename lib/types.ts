@@ -571,6 +571,7 @@ export interface PaymentDTO {
 
 export interface BounceChequeInput {
   reason?: string;
+  charge?: number;
 }
 
 export interface BounceChequeResponse {
@@ -584,6 +585,8 @@ export interface BounceChequeResponse {
 export interface ReflectChequeResponse {
   amount: number;
   allocations: PaymentAllocation[];
+  /** How much the bounce charge moved by (negative = removed). */
+  chargeChange: number;
 }
 
 export interface ChequeEventDTO {

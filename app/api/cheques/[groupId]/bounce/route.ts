@@ -14,8 +14,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ groupId
   try {
     const user = await authorize(req, ["admin", "stock"]);
     const { groupId } = await params;
-    const { reason } = await parseBody(req, bounceChequeSchema);
-    const body = await prisma.$transaction((tx) => bounceCheque(tx, groupId, user, reason), { timeout: TRANSACTION_TIMEOUT_MS });
+    const { reason, charge } = await parseBody(req, bounceChequeSchema);
+    const body = await prisma.$transaction((tx) => bounceCheque(tx, groupId, user, reason, charge), { timeout: TRANSACTION_TIMEOUT_MS });
     return NextResponse.json(body);
   } catch (err) {
     return errorResponse(err);

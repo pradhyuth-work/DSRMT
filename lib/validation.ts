@@ -477,7 +477,14 @@ export const updateRouteSchema = z
 /** Flag a cheque as bounced. The reason is optional. */
 export const bounceChequeSchema = z.object({
   reason: z.string().trim().max(200, "Reason is too long").optional(),
+  /** Left out = the standard charge; 0 = no charge. */
+  charge: z.number().min(0, "Charge can't be negative").max(100000, "Charge is too high").optional(),
 }) satisfies z.ZodType<BounceChequeInput, z.ZodTypeDef, unknown>;
+
+export const reflectChequeSchema = z.object({
+  /** What the bounce charge should be from now on; left out = leave it as it is. */
+  charge: bounceChequeSchema.shape.charge,
+});
 
 /** Record stock given to a field agent. Billing rate and stock are handled server-side. */
 export const createAgentIssueSchema = z.object({

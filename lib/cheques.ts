@@ -29,6 +29,19 @@ async function lockInvoices(tx: Tx, outletId: string) {
     FOR UPDATE`;
 }
 
+/** A manual +/- adjustment, worked out from the balance as it stands now — same arithmetic as
+ * the balance-correction route in "adjust" mode. */
+async function adjustBalance(tx: Tx, outletId: string, delta: number, reason: string, user: AuthUser) {
+  const [invoiceSum, adjustmentSum] = await Promise.all([
+    tx.invoice.aggregate({ where: { outletId, fulfilmentStatus: { not: "CANCELLED" } }, _sum: { balanceDue: true } }),
+    tx.balanceAdjustment.aggregate({ where: { outletId }, _sum: { delta: true } }),
+  ]);
+  const oldBalance = round2((invoiceSum._sum.balanceDue ?? 0) + (adjustmentSum._sum.delta ?? 0));
+  await tx.balanceAdjustment.create({
+    data: { outletId, oldBalance, newBalance: round2(oldBalance + delta), delta, mode: "adjust", reason, createdById: user.id },
+  });
+}
+
 function chequeLabel(row: { chequeNumber: string | null }): string {
   return row.chequeNumber ? `#${row.chequeNumber}` : "(no number)";
 }
@@ -36,10 +49,17 @@ function chequeLabel(row: { chequeNumber: string | null }): string {
 /**
  * Flags a cheque as bounced. The cheque stops counting as received: every invoice it settled
  * gets the money added back to balanceDue (and taken off paidAmount), and the rows are marked
- * BOUNCED — never deleted. The bounce fee (CHEQUE_BOUNCE_FEE) is added to the outlet's
- * balance as a manual balance adjustment, and the whole thing is written to ChequeEvent.
+ * BOUNCED — never deleted. The bounce charge (CHEQUE_BOUNCE_FEE unless another amount, or 0, is
+ * given) is added to the outlet's balance as a manual balance adjustment, and the whole thing is written to ChequeEvent.
  */
-export async function bounceCheque(tx: Tx, groupId: string, user: AuthUser, reason?: string): Promise<BounceChequeResponse> {
+export async function bounceCheque(
+  tx: Tx,
+  groupId: string,
+  user: AuthUser,
+  reason?: string,
+  charge: number = CHEQUE_BOUNCE_FEE,
+): Promise<BounceChequeResponse> {
+  const fee = round2(charge);
   const rows = await lockCheque(tx, groupId);
   if (rows.every((r) => r.chequeStatus === "BOUNCED")) throw new HttpError(400, "This cheque is already flagged as bounced");
   if (rows.some((r) => r.chequeStatus === "BOUNCED")) throw new HttpError(409, "This cheque is in an inconsistent state — contact the administrator");
@@ -65,31 +85,14 @@ export async function bounceCheque(tx: Tx, groupId: string, user: AuthUser, reas
 
   const amount = round2(rows.reduce((s, r) => s + r.amount, 0));
 
-  // The bounce charge: a +fee manual adjustment on the outlet, worked out from the balance as
-  // it stands now (after the invoices above were reopened) — same arithmetic as the
-  // balance-correction route in "adjust" mode.
-  const [invoiceSum, adjustmentSum] = await Promise.all([
-    tx.invoice.aggregate({ where: { outletId, fulfilmentStatus: { not: "CANCELLED" } }, _sum: { balanceDue: true } }),
-    tx.balanceAdjustment.aggregate({ where: { outletId }, _sum: { delta: true } }),
-  ]);
-  const oldBalance = round2((invoiceSum._sum.balanceDue ?? 0) + (adjustmentSum._sum.delta ?? 0));
-  await tx.balanceAdjustment.create({
-    data: {
-      outletId,
-      oldBalance,
-      newBalance: round2(oldBalance + CHEQUE_BOUNCE_FEE),
-      delta: CHEQUE_BOUNCE_FEE,
-      mode: "adjust",
-      reason: `Cheque bounce charge: cheque ${chequeLabel(rows[0])}`,
-      createdById: user.id,
-    },
-  });
+  // The bounce charge: a +fee manual adjustment on the outlet. Nothing is written when waived.
+  if (fee > 0) await adjustBalance(tx, outletId, fee, `Cheque bounce charge: cheque ${chequeLabel(rows[0])}`, user);
 
   await tx.chequeEvent.create({
-    data: { chequeGroupId: groupId, outletId, action: "BOUNCED", reason: reason || null, amount, fee: CHEQUE_BOUNCE_FEE, staffId: user.id },
+    data: { chequeGroupId: groupId, outletId, action: "BOUNCED", reason: reason || null, amount, fee, staffId: user.id },
   });
 
-  return { amount, fee: CHEQUE_BOUNCE_FEE, restored };
+  return { amount, fee, restored };
 }
 
 /**
@@ -98,9 +101,10 @@ export async function bounceCheque(tx: Tx, groupId: string, user: AuthUser, reas
  * invoice still owes (it may have been paid by other money meanwhile); whatever is left is
  * applied oldest-first to the outlet's other open invoices, the same way a new payment is.
  * Refused if the outlet no longer owes enough to absorb the whole cheque — nothing is ever
- * overpaid. The bounce fee is not refunded.
+ * overpaid. The bounce charge stays as it was unless `charge` says what it should be instead
+ * (0 removes it); the difference is posted as a balance adjustment.
  */
-export async function reflectCheque(tx: Tx, groupId: string, user: AuthUser): Promise<ReflectChequeResponse> {
+export async function reflectCheque(tx: Tx, groupId: string, user: AuthUser, charge?: number): Promise<ReflectChequeResponse> {
   const rows = await lockCheque(tx, groupId);
   if (rows.every((r) => r.chequeStatus === "ACTIVE")) throw new HttpError(400, "This cheque is not flagged as bounced");
   if (rows.some((r) => r.chequeStatus === "ACTIVE")) throw new HttpError(409, "This cheque is in an inconsistent state — contact the administrator");
@@ -184,9 +188,20 @@ export async function reflectCheque(tx: Tx, groupId: string, user: AuthUser): Pr
     await tx.invoice.update({ where: { id: inv.id }, data: { paidAmount: inv.paidAmount, balanceDue: inv.balanceDue, status: inv.status } });
   }
 
+  // What the latest bounce charged, against what should stand now.
+  let chargeChange = 0;
+  if (charge !== undefined) {
+    const bounced = await tx.chequeEvent.findFirst({ where: { chequeGroupId: groupId, action: "BOUNCED" }, orderBy: { createdAt: "desc" } });
+    if (bounced) chargeChange = round2(charge - bounced.fee);
+  }
+  if (chargeChange !== 0) {
+    await tx.$queryRaw`SELECT "id" FROM "Outlet" WHERE "id" = ${outletId} FOR UPDATE`;
+    await adjustBalance(tx, outletId, chargeChange, `Cheque bounce charge changed: cheque ${chequeLabel(rows[0])}`, user);
+  }
+
   await tx.chequeEvent.create({
-    data: { chequeGroupId: groupId, outletId, action: "REFLECTED", amount: total, fee: 0, staffId: user.id },
+    data: { chequeGroupId: groupId, outletId, action: "REFLECTED", amount: total, fee: chargeChange, staffId: user.id },
   });
 
-  return { amount: total, allocations: [...touched.values()] };
+  return { amount: total, allocations: [...touched.values()], chargeChange };
 }

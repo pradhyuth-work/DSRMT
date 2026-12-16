@@ -58,6 +58,6 @@ export const DAYS_CRITICAL_THRESHOLD = 30;
 /**
  * Charge added to an outlet's balance every time one of its cheques is flagged as bounced
  * (recorded as a manual balance adjustment). A default, not a rule handed down by anyone —
- * change it here. Reflecting the cheque again does not refund it.
+ * change it here. It can be changed or waived per cheque when flagging or reflecting.
  */
 export const CHEQUE_BOUNCE_FEE = 1500;
