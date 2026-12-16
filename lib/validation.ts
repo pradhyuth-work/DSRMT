@@ -412,13 +412,14 @@ export const updateOutletSchema = z
         z.string().trim().regex(/^[0-9]{6}$/, "Pincode must be 6 digits").nullable(),
       )
       .optional(),
+    city: z.preprocess(blankToNull, z.string().trim().max(50).nullable()).optional(),
     billingAddress: z.preprocess(blankToNull, z.string().trim().max(100).nullable()).optional(),
     billingCity: z.preprocess(blankToNull, z.string().trim().min(3, "Enter the billing city").max(50).nullable()).optional(),
     billingPincode: z.preprocess(blankToNull, z.string().trim().regex(/^[0-9]{6}$/, "Billing pincode must be 6 digits").nullable()).optional(),
     routeId: id.nullable().optional(),
   })
   .refine(
-    (v) => v.name !== undefined || v.phone !== undefined || v.address !== undefined || v.gstNumber !== undefined || v.pincode !== undefined || v.billingAddress !== undefined || v.billingCity !== undefined || v.billingPincode !== undefined || v.routeId !== undefined,
+    (v) => v.name !== undefined || v.phone !== undefined || v.address !== undefined || v.gstNumber !== undefined || v.pincode !== undefined || v.city !== undefined || v.billingAddress !== undefined || v.billingCity !== undefined || v.billingPincode !== undefined || v.routeId !== undefined,
     "Nothing to update",
   ) satisfies z.ZodType<UpdateOutletInput, z.ZodTypeDef, unknown>;
 

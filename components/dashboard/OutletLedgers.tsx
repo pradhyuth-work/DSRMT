@@ -763,19 +763,39 @@ function CorrectBalanceForm({ ledger, onDone }: { ledger: OutletLedger; onDone: 
 function EditOutletForm({ outlet, routes, onDone }: { outlet: OutletDTO; routes: RouteDTO[]; onDone: (message: string) => Promise<void> }) {
   const [name, setName] = useState(outlet.name);
   const [phone, setPhone] = useState(outlet.phone);
-  const [address, setAddress] = useState(outlet.address);
+  // With ship-to on, the top fields are the billing address and the outlet's own address is where goods go.
+  const [shipOn, setShipOn] = useState(!!outlet.billingAddress);
+  const [address, setAddress] = useState(outlet.billingAddress || outlet.address);
+  const [shipAddress, setShipAddress] = useState(outlet.address);
+  const [shipCity, setShipCity] = useState(outlet.city ?? "");
   const [gstNumber, setGstNumber] = useState(outlet.gstNumber ?? "");
-  const [pincode, setPincode] = useState(outlet.pincode ?? "");
-  const [billingAddress, setBillingAddress] = useState(outlet.billingAddress ?? "");
-  const [billingCity, setBillingCity] = useState(outlet.billingCity ?? "");
-  const [billingPincode, setBillingPincode] = useState(outlet.billingPincode ?? "");
+  const [pincode, setPincode] = useState((outlet.billingAddress ? outlet.billingPincode : outlet.pincode) ?? "");
+  const [city, setCity] = useState((outlet.billingAddress ? outlet.billingCity : outlet.city) ?? "");
+  const [shipPincode, setShipPincode] = useState(outlet.pincode ?? "");
   const [routeId, setRouteId] = useState(outlet.routeId ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const valid = name.trim().length > 0 && (pincode === "" || /^[0-9]{6}$/.test(pincode)) &&
-    // The billing address is all three or none.
-    ([billingAddress, billingCity, billingPincode].every((v) => !v.trim()) || (!!billingAddress.trim() && billingCity.trim().length >= 3 && /^[0-9]{6}$/.test(billingPincode)));
+  const pinOk = (v: string) => /^[0-9]{6}$/.test(v);
+  const valid = name.trim().length > 0 && (shipOn
+    ? !!address.trim() && city.trim().length >= 3 && pinOk(pincode) && !!shipAddress.trim() && shipCity.trim().length >= 3 && pinOk(shipPincode)
+    : pincode === "" || pinOk(pincode));
+
+  function toggleShip(on: boolean) {
+    setShipOn(on);
+    if (on) {
+      // The saved address moves to ship-to; anything already retyped above stays as the billing address.
+      const retyped = address.trim() !== outlet.address.trim();
+      setShipAddress(outlet.address);
+      setShipCity(outlet.city ?? "");
+      setShipPincode(outlet.pincode ?? "");
+      if (!retyped) { setAddress(""); setCity(""); setPincode(""); }
+    } else {
+      setAddress(shipAddress);
+      setCity(shipCity);
+      setPincode(shipPincode);
+    }
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -786,12 +806,13 @@ function EditOutletForm({ outlet, routes, onDone }: { outlet: OutletDTO; routes:
       await api.updateOutlet(outlet.id, {
         name: name.trim(),
         phone: phone.trim(),
-        address: address.trim(),
+        address: (shipOn ? shipAddress : address).trim(),
         gstNumber: gstNumber.trim() ? gstNumber.trim().toUpperCase() : null,
-        pincode: pincode || null,
-        billingAddress: billingAddress.trim() || null,
-        billingCity: billingCity.trim() || null,
-        billingPincode: billingPincode || null,
+        pincode: (shipOn ? shipPincode : pincode) || null,
+        city: (shipOn ? shipCity : city).trim() || null,
+        billingAddress: shipOn ? address.trim() : null,
+        billingCity: shipOn ? city.trim() : null,
+        billingPincode: shipOn ? pincode : null,
         routeId: routeId || null,
       });
       await onDone(`${name.trim()} updated`);
@@ -812,7 +833,7 @@ function EditOutletForm({ outlet, routes, onDone }: { outlet: OutletDTO; routes:
         <input id="eo-phone" className="input" value={phone} onChange={(e) => setPhone(e.target.value)} />
       </div>
       <div>
-        <label className="label" htmlFor="eo-address">Address</label>
+        <label className="label" htmlFor="eo-address">{shipOn ? "Billing address" : "Address"}</label>
         <input id="eo-address" className="input" value={address} onChange={(e) => setAddress(e.target.value)} />
       </div>
       <div>
@@ -838,15 +859,24 @@ function EditOutletForm({ outlet, routes, onDone }: { outlet: OutletDTO; routes:
           maxLength={6}
         />
       </div>
-      <div className="space-y-2 rounded-lg border border-border p-3">
-        <p className="text-sm font-medium">GST registered address</p>
-        <p className="text-xs text-muted-foreground">Fill only if the GSTIN is from another state. The address above stays the delivery address.</p>
-        <div><label className="label" htmlFor="eo-baddr">Address</label><input id="eo-baddr" className="input" value={billingAddress} onChange={(e) => setBillingAddress(e.target.value)} maxLength={100} /></div>
-        <div className="grid grid-cols-2 gap-2">
-          <div><label className="label" htmlFor="eo-bcity">City</label><input id="eo-bcity" className="input" value={billingCity} onChange={(e) => setBillingCity(e.target.value)} maxLength={50} /></div>
-          <div><label className="label" htmlFor="eo-bpin">Pincode</label><input id="eo-bpin" className="input" inputMode="numeric" value={billingPincode} onChange={(e) => setBillingPincode(e.target.value.replace(/\D/g, "").slice(0, 6))} maxLength={6} /></div>
+      {shipOn && (
+        <div><label className="label" htmlFor="eo-city">City</label><input id="eo-city" className="input" value={city} onChange={(e) => setCity(e.target.value)} maxLength={50} /></div>
+      )}
+      <button type="button" role="switch" aria-checked={shipOn} onClick={() => toggleShip(!shipOn)} className="flex items-center gap-2 text-sm font-medium">
+        <span className={`relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors ${shipOn ? "bg-primary" : "bg-border"}`}>
+          <span className={`absolute left-0 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${shipOn ? "translate-x-[18px]" : "translate-x-0.5"}`} />
+        </span>
+        Ship to a different address
+      </button>
+      {shipOn && (
+        <div className="space-y-2 rounded-lg border border-border p-3">
+          <div><label className="label" htmlFor="eo-saddr">Ship-to address</label><input id="eo-saddr" className="input" value={shipAddress} onChange={(e) => setShipAddress(e.target.value)} maxLength={100} /></div>
+          <div className="grid grid-cols-2 gap-2">
+            <div><label className="label" htmlFor="eo-scity">City</label><input id="eo-scity" className="input" value={shipCity} onChange={(e) => setShipCity(e.target.value)} maxLength={50} /></div>
+            <div><label className="label" htmlFor="eo-spin">Pincode</label><input id="eo-spin" className="input" inputMode="numeric" value={shipPincode} onChange={(e) => setShipPincode(e.target.value.replace(/\D/g, "").slice(0, 6))} maxLength={6} /></div>
+          </div>
         </div>
-      </div>
+      )}
       <div>
         <label className="label" htmlFor="eo-route">Route</label>
         <Combobox

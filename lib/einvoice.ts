@@ -80,7 +80,7 @@ export function buildEinvoice(inv: EinvoiceSource): EinvoiceResult {
   // The buyer block is the registered address; the outlet's own address is where the goods go.
   const bill = o.billingAddress && o.billingCity && o.billingPincode ? { addr: o.billingAddress, city: o.billingCity, pin: o.billingPincode } : null;
   if (!bill && posState !== buyerState) {
-    return { invoiceNumber: number, json: null, errors: [`Outlet "${o.name}": GSTIN is from state ${buyerState} but delivery is in ${posState}. Add the GST registered (billing) address under Outlet Ledgers > Edit outlet`], warnings };
+    return { invoiceNumber: number, json: null, errors: [`Outlet "${o.name}": GSTIN is from state ${buyerState} but delivery is in ${posState}. Under Outlet Ledgers > Edit outlet, switch on Ship to a different address and enter the billing address`], warnings };
   }
   let assTotal = 0, cgstTotal = 0, sgstTotal = 0, igstTotal = 0;
 

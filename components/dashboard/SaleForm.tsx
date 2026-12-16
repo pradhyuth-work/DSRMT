@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { AlertTriangle, Loader2, Plus, Send, Trash2 } from "lucide-react";
+import { AlertTriangle, Loader2, Plus, Send, Tag, Trash2 } from "lucide-react";
 import type { AuthUser, CreateSaleResponse, PaymentMethod } from "@/lib/types";
 import { formatMoney, round2, statusFor } from "@/lib/money";
 import { lineAmount } from "@/lib/gst";
@@ -16,10 +16,11 @@ interface Line {
   key: number;
   productId: string;
   quantity: string;
+  hasScheme: boolean;
 }
 
 let nextKey = 1;
-const newLine = (): Line => ({ key: nextKey++, productId: "", quantity: "1" });
+const newLine = (): Line => ({ key: nextKey++, productId: "", quantity: "1", hasScheme: false });
 
 export default function SaleForm({
   data,
@@ -71,13 +72,15 @@ export default function SaleForm({
     const product = productById.get(l.productId);
     const qty = Number.parseInt(l.quantity, 10);
     const validQty = Number.isInteger(qty) && qty > 0;
-    const subtotal = product && validQty ? lineAmount(product.unitPrice, qty, product.taxOnTop) : 0;
+    const hasScheme = l.hasScheme && product?.schemePrice != null;
+    const unitPrice = hasScheme ? product!.schemePrice! : product?.unitPrice ?? 0;
+    const subtotal = product && validQty ? lineAmount(unitPrice, qty, product.taxOnTop) : 0;
     const totalRequested = requested.get(l.productId) ?? 0;
     // Agents only know whether an item is in stock, not the count.
     const stockQty = product?.stockQty;
     const insufficient = !!product && (stockQty === undefined ? !product.inStock : totalRequested > stockQty);
     const remaining = stockQty === undefined ? null : stockQty - totalRequested;
-    return { line: l, product, qty, validQty, subtotal, insufficient, remaining };
+    return { line: l, product, qty, validQty, subtotal, insufficient, remaining, hasScheme, unitPrice };
   });
 
   const total = round2(computed.reduce((s, c) => s + c.subtotal, 0));
@@ -114,7 +117,7 @@ export default function SaleForm({
       const { invoice } = await api.createSale({
         outletId,
         staffId: choosesStaff ? staffId : undefined,
-        items: computed.map((c) => ({ productId: c.line.productId, quantity: c.qty })),
+        items: computed.map((c) => ({ productId: c.line.productId, quantity: c.qty, hasScheme: c.hasScheme })),
         paidAmount: paidNum,
         paymentMethod,
         notes: notes.trim() || undefined,
@@ -176,12 +179,12 @@ export default function SaleForm({
             </button>
           </div>
           <div className="divide-y divide-border">
-            {computed.map(({ line, product, subtotal, insufficient, remaining }) => (
+            {computed.map(({ line, product, subtotal, insufficient, remaining, hasScheme, unitPrice }) => (
               <div key={line.key} className="grid grid-cols-12 items-start gap-3 px-5 py-4">
                 <div className="col-span-12 sm:col-span-6">
                   <Combobox
                     value={line.productId}
-                    onChange={(v) => updateLine(line.key, { productId: v })}
+                    onChange={(v) => updateLine(line.key, { productId: v, hasScheme: lines.some((l) => l.key !== line.key && l.productId === v && l.hasScheme) })}
                     placeholder="Select product…"
                     ariaLabel="Product"
                     options={products.map((p) => ({
@@ -191,6 +194,23 @@ export default function SaleForm({
                       description: `${formatMoney(p.unitPrice)} · ${p.stockQty === undefined ? (p.inStock ? "in stock" : "out of stock") : `${p.stockQty} in stock`}`,
                     }))}
                   />
+                  {product && (
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={hasScheme}
+                      disabled={product.schemePrice == null}
+                      onClick={() => setLines((prev) => prev.map((l) => (l.productId === line.productId ? { ...l, hasScheme: !hasScheme } : l)))}
+                      className="mt-1.5 flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <span className={`relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors ${hasScheme ? "bg-primary" : "bg-border"}`}>
+                        <span className={`absolute left-0 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${hasScheme ? "translate-x-[18px]" : "translate-x-0.5"}`} />
+                      </span>
+                      <span className="flex items-center gap-1 text-xs font-medium text-muted-foreground">
+                        <Tag className="h-3 w-3" /> {product.schemePrice == null ? "No scheme price set" : "Scheme price"}
+                      </span>
+                    </button>
+                  )}
                   {product && insufficient && (
                     <p className="mt-1.5 flex items-center gap-1 text-xs font-medium text-danger-foreground">
                       <AlertTriangle className="h-3.5 w-3.5" />
@@ -216,7 +236,7 @@ export default function SaleForm({
                   />
                 </div>
                 <div className="col-span-6 pt-2 text-right text-sm tabular-nums sm:col-span-3">
-                  <span className="text-muted-foreground">{product ? `${formatMoney(product.unitPrice)} × ` : ""}</span>
+                  <span className="text-muted-foreground">{product ? `${formatMoney(unitPrice)} × ` : ""}</span>
                   <span className="font-semibold">{formatMoney(subtotal)}</span>
                 </div>
                 <div className="col-span-2 flex justify-end sm:col-span-1">

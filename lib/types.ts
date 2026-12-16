@@ -66,6 +66,7 @@ export interface OutletDTO {
   address: string;
   gstNumber: string | null;
   pincode: string | null;
+  city?: string | null;
   billingAddress?: string | null;
   billingCity?: string | null;
   billingPincode?: string | null;
@@ -113,7 +114,8 @@ export interface UpdateOutletInput {
   gstNumber?: string | null;
   /** 6 digits, or null/blank to clear. */
   pincode?: string | null;
-  /** GST registered address; blank to clear. */
+  city?: string | null;
+  /** Billing (GST registered) address, set when goods ship elsewhere; blank to clear. */
   billingAddress?: string | null;
   billingCity?: string | null;
   billingPincode?: string | null;
