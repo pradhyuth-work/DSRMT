@@ -280,7 +280,7 @@ export async function buildSalesReport(filters: SalesReportFilters = {}): Promis
             productId: true,
             quantity: true,
             subtotal: true,
-            product: { select: { name: true, unitPrice: true } },
+            product: { select: { name: true, unitPrice: true, productCode: true } },
           },
         },
       },
@@ -292,7 +292,7 @@ export async function buildSalesReport(filters: SalesReportFilters = {}): Promis
   const totalPayments = round2(payments.reduce((s, p) => s + (p._sum.amount ?? 0), 0));
   const paymentsByOutlet = new Map(payments.map((p) => [p.outletId, round2(p._sum.amount ?? 0)]));
 
-  const productAgg = new Map<string, { productName: string; unitPrice: number; orders: Set<string>; qtySold: number; revenue: number }>();
+  const productAgg = new Map<string, { productCode: number; productName: string; unitPrice: number; orders: Set<string>; qtySold: number; revenue: number }>();
   const outletAgg = new Map<string, { outletName: string; orders: number; grossSales: number; oldestUnpaid: Date | null }>();
 
   for (const inv of invoices) {
@@ -306,6 +306,7 @@ export async function buildSalesReport(filters: SalesReportFilters = {}): Promis
 
     for (const item of inv.items) {
       const p = productAgg.get(item.productId) ?? {
+        productCode: item.product.productCode,
         productName: item.product.name,
         unitPrice: item.product.unitPrice,
         orders: new Set<string>(),
@@ -320,6 +321,7 @@ export async function buildSalesReport(filters: SalesReportFilters = {}): Promis
   }
 
   const byProduct: ProductSalesRow[] = [...productAgg.entries()]
+    .sort((a, b) => a[1].productCode - b[1].productCode)
     .map(([productId, p]) => ({
       productId,
       productName: p.productName,
@@ -328,8 +330,7 @@ export async function buildSalesReport(filters: SalesReportFilters = {}): Promis
       qtySold: p.qtySold,
       revenue: p.revenue,
       pctOfTotal: totalSales > 0 ? round2((p.revenue / totalSales) * 100) : 0,
-    }))
-    .sort((a, b) => b.revenue - a.revenue);
+    }));
 
   const byOutlet: OutletSalesRow[] = [...outletAgg.entries()]
     .map(([outletId, o]) => {
@@ -349,9 +350,7 @@ export async function buildSalesReport(filters: SalesReportFilters = {}): Promis
   const skuOutlets = [...outletAgg.entries()]
     .map(([id, o]) => ({ id, name: o.outletName, total: 0 }))
     .sort((a, b) => a.name.localeCompare(b.name));
-  const skuProducts = byProduct
-    .map((p) => ({ id: p.productId, name: p.productName, total: 0 }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  const skuProducts = byProduct.map((p) => ({ id: p.productId, name: p.productName, total: 0 }));
   const outletIndex = new Map(skuOutlets.map((o, i) => [o.id, i]));
   const productIndex = new Map(skuProducts.map((p, i) => [p.id, i]));
   const cells: number[][] = skuOutlets.map(() => skuProducts.map(() => 0));

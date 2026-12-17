@@ -15,16 +15,16 @@ export async function GET(req: Request) {
     const month = new URL(req.url).searchParams.get("month") ?? "";
     const items = await prisma.externalBillItem.findMany({
       where: month ? { bill: { billDate: monthRange(month) } } : {},
-      select: { billId: true, quantity: true, taxable: true, taxAmt: true, gross: true, hsnCode: true, gstRate: true, product: { select: { name: true } } },
+      select: { billId: true, quantity: true, taxable: true, taxAmt: true, gross: true, hsnCode: true, gstRate: true, product: { select: { name: true, productCode: true } } },
     });
-    const map = new Map<string, { name: string; hsn: string; rate: number; qty: number; bills: Set<string>; taxable: number; tax: number; gross: number }>();
+    const map = new Map<string, { code: number; name: string; hsn: string; rate: number; qty: number; bills: Set<string>; taxable: number; tax: number; gross: number }>();
     for (const i of items) {
       const k = `${i.product.name}|${i.gstRate}`;
-      const e = map.get(k) ?? { name: i.product.name, hsn: i.hsnCode ?? "", rate: i.gstRate, qty: 0, bills: new Set<string>(), taxable: 0, tax: 0, gross: 0 };
+      const e = map.get(k) ?? { code: i.product.productCode, name: i.product.name, hsn: i.hsnCode ?? "", rate: i.gstRate, qty: 0, bills: new Set<string>(), taxable: 0, tax: 0, gross: 0 };
       e.qty += i.quantity; e.bills.add(i.billId); e.taxable += i.taxable; e.tax += i.taxAmt; e.gross += i.gross;
       map.set(k, e);
     }
-    const rows = [...map.values()].sort((a, b) => b.gross - a.gross);
+    const rows = [...map.values()].sort((a, b) => a.code - b.code || a.rate - b.rate);
     const sh = newSheet("Product summary");
     ["Product", "HSN", "GST %", "Qty", "Bills", "Taxable value", "GST", "Value incl. GST"].forEach((h, i) => setCell(sh, i + 1, 1, { v: h, s: STYLE.HEADER }));
     rows.forEach((r, i) => {

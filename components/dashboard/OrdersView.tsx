@@ -55,6 +55,8 @@ export default function OrdersView({
 
   const outletById = useMemo(() => new Map(data.outlets.map((o) => [o.id, o])), [data.outlets]);
   const productById = useMemo(() => new Map(data.products.map((p) => [p.id, p])), [data.products]);
+  // Product summaries list in product code order.
+  const codeOf = useCallback((id: string) => productById.get(id)?.productCode ?? Number.MAX_SAFE_INTEGER, [productById]);
 
   const agentOptions = useMemo(() => {
     const byId = new Map<string, string>();
@@ -162,8 +164,8 @@ export default function OrdersView({
         totals.set(i.productId, t);
       }
     }
-    return [...totals.values()].sort((a, b) => a.productName.localeCompare(b.productName));
-  }, [dispatchPreview]);
+    return [...totals.values()].sort((a, b) => codeOf(a.productId) - codeOf(b.productId));
+  }, [dispatchPreview, codeOf]);
 
   // Field agents get a summary sheet of their BILLED orders only (not pending, dispatched or
   // cancelled): per-product quantities plus order count and combined value, regardless of the
@@ -185,9 +187,9 @@ export default function OrdersView({
     return {
       orderCount: billed.length,
       amount,
-      products: [...totals.values()].sort((a, b) => a.productName.localeCompare(b.productName)),
+      products: [...totals.values()].sort((a, b) => codeOf(a.productId) - codeOf(b.productId)),
     };
-  }, [data.orders, user.role]);
+  }, [data.orders, user.role, codeOf]);
 
   const canCancel = (o: OrderDTO) =>
     user.role === "admin"

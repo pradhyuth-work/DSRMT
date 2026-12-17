@@ -176,12 +176,13 @@ export async function getAgentBalances(db: Db, onlyAgentId?: string): Promise<Ag
       select: { id: true, name: true, active: true },
       orderBy: { name: "asc" },
     }),
-    db.product.findMany({ select: { id: true, name: true } }),
+    db.product.findMany({ select: { id: true, name: true, productCode: true } }),
     // Free-amount payments (not tied to units) come off the balance.
     db.agentPayment.groupBy({ by: ["agentId"], _sum: { amount: true }, where: onlyAgentId ? { agentId: onlyAgentId } : undefined }),
   ]);
   const paidBy = new Map(paidSums.map((p) => [p.agentId, p._sum.amount ?? 0]));
   const productName = new Map(products.map((p) => [p.id, p.name]));
+  const productCode = new Map<string, number>(products.map((p: { id: string; productCode: number }) => [p.id, p.productCode]));
   const now = new Date();
 
   const byAgent = new Map<string, OpenRow[]>();
@@ -198,7 +199,7 @@ export async function getAgentBalances(db: Db, onlyAgentId?: string): Promise<Ag
           value: round2(r.value),
           oldestDays: daysOutstanding(new Date(r.oldest), now),
         }))
-        .sort((x, y) => x.productName.localeCompare(y.productName));
+        .sort((x, y) => (productCode.get(x.productId) ?? 0) - (productCode.get(y.productId) ?? 0));
       return {
         agentId: a.id,
         agentName: a.name,

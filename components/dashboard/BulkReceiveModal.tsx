@@ -67,7 +67,6 @@ export default function BulkReceiveModal({
   /** The supplier master — picked from instead of re-typing name and GSTIN every bill. */
   suppliers?: SupplierDTO[];
 }) {
-  const sortedProducts = useMemo(() => [...products].sort((a, b) => a.name.localeCompare(b.name)), [products]);
   /** Case-insensitive lookup so a scanned name still maps onto the dropdown's exact product name. */
   const productByName = useMemo(() => new Map(products.map((p) => [p.name.trim().toLowerCase(), p])), [products]);
   const sortedSuppliers = useMemo(() => [...suppliers].sort((a, b) => a.name.localeCompare(b.name)), [suppliers]);
@@ -392,7 +391,7 @@ export default function BulkReceiveModal({
                     }}
                   >
                     <option value="">Select product…</option>
-                    {sortedProducts.map((p) => (
+                    {products.map((p) => (
                       <option key={p.id} value={p.name}>{p.name}</option>
                     ))}
                     <option value={NEW_PRODUCT}>+ New product…</option>

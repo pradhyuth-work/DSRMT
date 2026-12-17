@@ -24,6 +24,12 @@ const VIEWS: { id: View; label: string }[] = [
  * on SalesReports.tsx — same filter row, StatCard row, tab switcher and table styling —
  * so it reads as part of the same site rather than a bolted-on page.
  */
+// The product breakdown lists in product code order, as `products` already is.
+function inProductOrder(rows: SchemeSavingsBreakdownRow[], products: ProductDTO[]) {
+  const order = new Map(products.map((p, i) => [p.id, i]));
+  return [...rows].sort((a, b) => (order.get(a.id) ?? products.length) - (order.get(b.id) ?? products.length));
+}
+
 export default function SchemeSavings({ outlets, products, staff }: { outlets: OutletDTO[]; products: ProductDTO[]; staff: StaffDTO[] }) {
   const agents = useMemo(() => staff.filter((s) => s.role === "agent"), [staff]);
 
@@ -151,7 +157,7 @@ export default function SchemeSavings({ outlets, products, staff }: { outlets: O
         <BillsTable bills={report.bills} onSelect={setSelectedBill} />
       ) : (
         <BreakdownTable
-          rows={view === "outlet" ? report.byOutlet : view === "product" ? report.byProduct : view === "agent" ? report.byAgent : report.byMonth}
+          rows={view === "outlet" ? report.byOutlet : view === "product" ? inProductOrder(report.byProduct, products) : view === "agent" ? report.byAgent : report.byMonth}
           groupLabel={view === "outlet" ? "Outlet" : view === "product" ? "Product" : view === "agent" ? "Agent" : "Month"}
           totals={totals}
         />
