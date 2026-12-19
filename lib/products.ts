@@ -26,6 +26,7 @@ export function toProductDTO(p: Product, role: Role): ProductDTO {
     dto.mrp = p.mrp;
     dto.gstRate = p.gstRate;
     dto.hsnCode = p.hsnCode;
+    dto.uqc = p.uqc;
     dto.sticksPerPack = p.sticksPerPack;
   }
   if (role === "admin") {

@@ -79,11 +79,19 @@ export function EditProductForm({ product, onDone }: { product: ProductDTO; onDo
   const [price, setPrice] = useState(String(product.unitPrice));
   const storedSchemePrice = product.schemeStoredPrice ?? product.schemePrice;
   const [schemePrice, setSchemePrice] = useState(storedSchemePrice != null ? String(storedSchemePrice) : "");
+  const [hsn, setHsn] = useState(product.hsnCode ?? "");
+  const [mrp, setMrp] = useState(product.mrp == null ? "" : String(product.mrp));
+  const [gst, setGst] = useState(String(product.gstRate ?? 0));
+  const [uqc, setUqc] = useState(product.uqc ?? "NOS");
+  const [taxMode, setTaxMode] = useState<NonNullable<ProductDTO["taxMode"]>>(product.taxMode ?? "MRP");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const priceNum = Number.parseFloat(price);
+  const mrpNum = mrp.trim() === "" ? null : Number.parseFloat(mrp);
+  const gstNum = Number.parseFloat(gst);
   const schemePriceNum = schemePrice.trim() === "" ? null : Number.parseFloat(schemePrice);
-  const valid = name.trim().length > 0 && priceNum > 0 && (schemePriceNum === null || schemePriceNum > 0);
+  const valid = name.trim().length > 0 && priceNum > 0 && (schemePriceNum === null || schemePriceNum > 0) &&
+    (mrpNum === null || mrpNum > 0) && gstNum >= 0 && gstNum <= 100 && uqc.trim().length > 0;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -98,6 +106,11 @@ export function EditProductForm({ product, onDone }: { product: ProductDTO; onDo
       const updated = await api.updateProduct(product.id, {
         name: name.trim(),
         unitPrice: priceNum,
+        hsnCode: hsn.trim() || null,
+        mrp: mrpNum,
+        gstRate: gstNum,
+        uqc: uqc.trim(),
+        taxMode,
         ...(schemePriceChanged ? { schemePrice: schemePriceNum } : {}),
       });
       await onDone(`Updated ${updated.name}`);
@@ -130,6 +143,32 @@ export function EditProductForm({ product, onDone }: { product: ProductDTO; onDo
           onChange={(e) => setSchemePrice(e.target.value)}
         />
         <p className="mt-1 text-xs text-muted-foreground">Used when an order is toggled &quot;with scheme&quot; — leave blank to block that toggle for this product.</p>
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label className="label" htmlFor="ep-hsn">HSN</label>
+          <input id="ep-hsn" className="input" value={hsn} onChange={(e) => setHsn(e.target.value)} />
+        </div>
+        <div>
+          <label className="label" htmlFor="ep-mrp">MRP (₹)</label>
+          <input id="ep-mrp" type="number" min={0.01} step="0.01" className="input" value={mrp} onChange={(e) => setMrp(e.target.value)} />
+        </div>
+        <div>
+          <label className="label" htmlFor="ep-gst">GST %</label>
+          <input id="ep-gst" type="number" min={0} max={100} step="0.01" className="input" value={gst} onChange={(e) => setGst(e.target.value)} />
+        </div>
+        <div>
+          <label className="label" htmlFor="ep-uqc">Unit</label>
+          <input id="ep-uqc" className="input" value={uqc} onChange={(e) => setUqc(e.target.value)} />
+        </div>
+        <div className="col-span-2">
+          <label className="label" htmlFor="ep-tax">Tax type</label>
+          <select id="ep-tax" className="input" value={taxMode} onChange={(e) => setTaxMode(e.target.value as typeof taxMode)}>
+            <option value="INCLUSIVE">Inclusive — price already has GST</option>
+            <option value="EXCLUSIVE">Exclusive — GST added on top</option>
+            <option value="MRP">On MRP — price has GST, tax worked on MRP</option>
+          </select>
+        </div>
       </div>
       <p className="text-xs text-muted-foreground">Price changes apply to new orders only; existing orders keep their prices.</p>
       {error && <Alert kind="error">{error}</Alert>}

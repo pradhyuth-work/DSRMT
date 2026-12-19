@@ -54,6 +54,8 @@ export interface ProductDTO {
   gstRate?: number;
   hsnCode?: string | null;
   taxMode?: "MRP" | "INCLUSIVE" | "EXCLUSIVE";
+  /** Admin and stock: e-invoice unit code (NOS, PAC, ...). */
+  uqc?: string;
   /** All roles: the GST % added on top of the price, set only for tax-exclusive products. */
   taxOnTop?: number;
   createdAt: string;
@@ -466,6 +468,12 @@ export interface UpdateProductInput {
   schemePrice?: number | null;
   /** Flips scheme pricing on/off without touching the stored price. */
   schemeActive?: boolean;
+  /** E-invoice / GST details. */
+  hsnCode?: string | null;
+  mrp?: number | null;
+  gstRate?: number;
+  uqc?: string;
+  taxMode?: "MRP" | "INCLUSIVE" | "EXCLUSIVE";
 }
 
 export interface ToggleAllSchemesInput {

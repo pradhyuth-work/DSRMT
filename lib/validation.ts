@@ -344,9 +344,14 @@ export const updateProductSchema = z
     unitPrice: money.positive("Price must be greater than zero").optional(),
     schemePrice,
     schemeActive: z.boolean().optional(),
+    hsnCode: z.string().trim().max(20).nullable().optional(),
+    mrp: z.number().positive().nullable().optional(),
+    gstRate: z.number().min(0).max(100).optional(),
+    uqc: z.string().trim().min(1).max(10).optional(),
+    taxMode: z.enum(["MRP", "INCLUSIVE", "EXCLUSIVE"]).optional(),
   })
   .refine(
-    (v) => v.name !== undefined || v.unitPrice !== undefined || v.schemePrice !== undefined || v.schemeActive !== undefined,
+    (v) => Object.values(v).some((x) => x !== undefined),
     "Nothing to update",
   ) satisfies z.ZodType<UpdateProductInput, z.ZodTypeDef, unknown>;
 

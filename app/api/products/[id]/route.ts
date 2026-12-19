@@ -29,6 +29,11 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
         unitPrice: input.unitPrice === undefined ? undefined : round2(input.unitPrice),
         schemePrice: input.schemePrice === undefined ? undefined : input.schemePrice === null ? null : round2(input.schemePrice),
         schemeActive,
+        hsnCode: input.hsnCode,
+        mrp: input.mrp,
+        gstRate: input.gstRate,
+        uqc: input.uqc,
+        taxMode: input.taxMode,
       },
     });
     return NextResponse.json(toProductDTO(product, user.role));
