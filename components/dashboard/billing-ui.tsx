@@ -18,13 +18,13 @@ export function PageHead({ title, sub, children }: { title: string; sub: string;
   );
 }
 
-/** A row of headline figures: always one line, even on a phone. The accent one is shown in cyan. */
+/** Headline figures, always shown in full: two to a row on a phone, one row on wider screens. The accent one is cyan. */
 export function Tiles({ items }: { items: { label: string; value: React.ReactNode; accent?: boolean }[] }) {
   return (
-    <dl className="grid auto-cols-fr grid-flow-col gap-2 border-y border-border py-4 text-center">
+    <dl className="grid grid-cols-2 gap-x-2 gap-y-4 border-y border-border py-4 text-center sm:auto-cols-fr sm:grid-flow-col sm:grid-cols-none">
       {items.map((t) => (
-        <div key={t.label} className="flex min-w-0 flex-col items-center">
-          <dd className={`bill-figure order-1 truncate text-base tabular-nums min-[420px]:text-xl sm:text-3xl ${t.accent ? "alt" : ""}`}>{t.value}</dd>
+        <div key={t.label} className="flex min-w-0 flex-col items-center max-sm:[&:last-child:nth-child(odd)]:col-span-2">
+          <dd className={`bill-figure order-1 max-w-full break-words text-lg tabular-nums min-[390px]:text-xl lg:text-2xl xl:text-3xl ${t.accent ? "alt" : ""}`}>{t.value}</dd>
           <div className={`bill-rule order-2 ${t.accent ? "alt" : ""}`} aria-hidden />
           <dt className="order-3 text-xs text-muted-foreground sm:text-sm">{t.label}</dt>
         </div>
