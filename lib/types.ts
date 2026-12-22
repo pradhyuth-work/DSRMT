@@ -662,6 +662,8 @@ export interface SupplierDTO {
 
 export interface PurchaseDTO {
   id: string;
+  /** Entry number given when the bill was recorded, e.g. "MTP-0007". */
+  entryNo: string;
   supplierName: string;
   supplierGstin: string;
   invoiceNo: string;
@@ -697,6 +699,7 @@ export interface BulkReceiveResultRow {
 }
 
 export interface BulkReceiveResponse {
+  entryNo: string;
   results: BulkReceiveResultRow[];
 }
 

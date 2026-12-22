@@ -1,4 +1,5 @@
-import { toCsv } from "@/lib/api";
+import { HttpError, toCsv } from "@/lib/api";
+import { combinePacks, parseCsv, unzipText, type Source } from "@/lib/combine-gst";
 import { STATES } from "@/lib/gst";
 import { irpDocNumber } from "@/lib/invoice-series";
 import { round2 } from "@/lib/money";
@@ -10,7 +11,8 @@ import { creditLines, istDay, linesOf, loadCreditNotes, loadMonth, purchaseRegis
 /**
  * The month's GST submission pack, one ZIP: b2b, b2cs, docs, hsn(B2B), hsn(B2C) in the GSTR-1 offline-tool
  * CSV layouts, plus the sales register and the ITC / GSTR-3B figures with the purchase register behind them.
- * Covers invoices made in the app and bills uploaded from other series.
+ * Covers invoices made in the app and bills uploaded from other series, plus the QCOM app's pack for the month
+ * when GST_FEED_KEY is set (the same value on both apps): one GSTIN, one set of files.
  */
 
 const gstDate = (d: Date) => istDay(d).split("-").reverse().join("-");
@@ -88,6 +90,20 @@ function salesRegisterTxt(month: string, lines: Line[]): { name: string; text: s
   return { name: `SL01${String(m).padStart(2, "0")}${String(y).slice(2)}.TXT`, text: out.join("\r\n") + "\r\n", notes };
 }
 
+/** The other apps' packs for the month. A failure stops the download: a pack missing one app must not be filed. */
+async function otherPacks(month: string): Promise<Source[]> {
+  const key = process.env.GST_FEED_KEY?.trim();
+  if (!key) return [];
+  const base = process.env.QCOM_URL?.trim() || "https://varasidhiqcom.vercel.app";
+  try {
+    const res = await fetch(`${base}/api/gst/pack?month=${month}`, { headers: { "x-gst-feed-key": key }, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(40_000) });
+    if (!res.ok) throw new Error(res.status === 401 ? "the key was not accepted" : `error ${res.status}`);
+    return [{ name: "QCOM", files: unzipText(new Uint8Array(await res.arrayBuffer())) }];
+  } catch (err) {
+    throw new HttpError(502, `Could not get QCOM's GST pack (${err instanceof Error ? err.message : "no reply"}), so nothing was downloaded. Try again.`);
+  }
+}
+
 export async function buildGstPack(month: string, origin: string): Promise<Uint8Array> {
   const { live, cancelled } = await loadMonth(month);
   const { lines: sales, incomplete } = linesOf(live);
@@ -142,14 +158,27 @@ export async function buildGstPack(month: string, origin: string): Promise<Uint8
   const reg = salesRegisterTxt(month, lines);
   const pur = await purchaseRegisterTable(month);
   const enc = new TextEncoder();
-  const files: { name: string; data: Uint8Array }[] = [
+  const own = new Map<string, string>([
     ["b2b.csv", b2bCsv], ["b2cs.csv", b2csCsv], ["cdnr.csv", cdnrCsv], ["docs.csv", docsCsv],
     ["hsn(B2B).csv", toCsv(hsnHeader, hsnRows([...b2b, ...cdnr]))], ["hsn(B2C).csv", toCsv(hsnHeader, hsnRows(b2c))],
     [reg.name, reg.text], ["gstr3b-itc.csv", gstr3b], ["purchase-register.csv", toCsv(pur.header, pur.rows)],
-  ].map(([name, text]) => ({ name, data: enc.encode(text) }));
-  // The ITC picture (same figures as gstr3b-itc.csv). If it can't be drawn the rest of the pack still downloads.
+  ]);
   const problems = [...incomplete.map((x) => `Left out of the files (no MRP): ${x}`), ...reg.notes];
-  try { files.push({ name: `ITC-${month}.png`, data: await itcPng(month, itc, SELLER.legalName, origin) }); } catch { problems.push("The ITC picture could not be drawn this time: the figures are in gstr3b-itc.csv"); }
-  if (problems.length > 0) files.push({ name: "notes.txt", data: enc.encode(`${problems.join("\r\n")}\r\n`) });
+  const others = await otherPacks(month);
+  let texts = own;
+  let itcTotal = itc;
+  if (others.length > 0) {
+    const combined = combinePacks([{ name: "DSRMT", files: own }, ...others]);
+    texts = combined.files;
+    problems.push(...combined.notes);
+    // The ITC picture takes its figures from the combined GSTR-3B file.
+    const net = parseCsv(texts.get("gstr3b-itc.csv")!).find((r) => r[0] === "4(C)")!;
+    itcTotal = { igst: Number(net[3]), cgst: Number(net[4]), sgst: Number(net[5]) };
+  }
+  problems.unshift(others.length > 0 ? `This pack combines MT and ${others.map((o) => o.name).join(", ")}.` : "QCOM is not linked: this pack is MT only.");
+  const files: { name: string; data: Uint8Array }[] = [...texts].map(([name, text]) => ({ name, data: enc.encode(text) }));
+  // The ITC picture (same figures as gstr3b-itc.csv). If it can't be drawn the rest of the pack still downloads.
+  try { files.push({ name: `ITC-${month}.png`, data: await itcPng(month, itcTotal, SELLER.legalName, origin) }); } catch { problems.push("The ITC picture could not be drawn this time: the figures are in gstr3b-itc.csv"); }
+  files.push({ name: "notes.txt", data: enc.encode(`${problems.join("\r\n")}\r\n`) });
   return zip(files);
 }

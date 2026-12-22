@@ -6,6 +6,7 @@ import { bulkReceiveSchema } from "@/lib/validation";
 import { round2 } from "@/lib/money";
 import { reserveProductCode } from "@/lib/product-codes";
 import { financialYear, purchaseLine } from "@/lib/purchase";
+import { purchaseEntryNos } from "@/lib/purchase-entry";
 import type { BulkReceiveResponse, BulkReceiveResultRow } from "@/lib/types";
 
 const nameKey = (name: string) => name.trim().toLowerCase();
@@ -29,7 +30,7 @@ export async function POST(req: Request) {
     const fy = financialYear(invoiceDate);
     const supplierRef = `${invoiceNo} · ${supplierName}`;
 
-    const results = await prisma.$transaction(async (tx) => {
+    const { out: results, entryNo } = await prisma.$transaction(async (tx) => {
       const dup = await tx.purchase.findUnique({
         where: { supplierGstin_invoiceNo_financialYear: { supplierGstin, invoiceNo, financialYear: fy } },
         select: { id: true },
@@ -88,7 +89,7 @@ export async function POST(req: Request) {
         out.push({ row: i + 1, action: existing ? "RESTOCK" : "CREATE", productId: product.id, productCode: product.productCode, productName: product.name, newStockQty: product.stockQty });
       }
 
-      await tx.purchase.create({
+      const purchase = await tx.purchase.create({
         data: { supplierName, supplierGstin, invoiceNo, invoiceDate: date, financialYear: fy, priceMode, createdById: user.id, lines: { create: lines } },
       });
       // Builds the supplier master from actual usage — update() here (not upsert, which
@@ -96,10 +97,10 @@ export async function POST(req: Request) {
       // supplier unchanged" path; a brand-new GSTIN falls through to create().
       const updated = await tx.supplier.updateMany({ where: { gstin: supplierGstin }, data: { name: supplierName } });
       if (updated.count === 0) await tx.supplier.create({ data: { name: supplierName, gstin: supplierGstin } });
-      return out;
+      return { out, entryNo: (await purchaseEntryNos(tx)).get(purchase.id)! };
     }, { timeout: 60_000, maxWait: 10_000 });
 
-    const body: BulkReceiveResponse = { results };
+    const body: BulkReceiveResponse = { results, entryNo };
     return NextResponse.json(body, { status: 201 });
   } catch (err) {
     return errorResponse(err);

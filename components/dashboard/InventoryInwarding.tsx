@@ -135,6 +135,7 @@ export default function InventoryInwarding({
                 <details className="min-w-0 flex-1">
                   <summary className="cursor-pointer">
                     <span className="font-medium">{p.invoiceNo} · {p.supplierName}</span>
+                    <span className="block font-mono-app text-xs font-semibold text-primary">{p.entryNo}</span>
                     <span className="block text-xs text-muted-foreground">
                       {p.invoiceDate.split("-").reverse().join("-")} · Taxable {formatMoney(p.taxable)} · GST {formatMoney(p.tax)} · Total {formatMoney(p.amount)}
                     </span>

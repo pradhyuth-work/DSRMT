@@ -4,6 +4,7 @@ import { HttpError, errorResponse } from "@/lib/api";
 import { authorize } from "@/lib/auth";
 import { round2 } from "@/lib/money";
 import { istDay } from "@/lib/tax-reports";
+import { purchaseEntryNos } from "@/lib/purchase-entry";
 import type { PurchaseDTO } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -29,9 +30,10 @@ export async function GET(req: Request) {
       take: ranged ? 2000 : 100,
       include: { lines: { include: { product: { select: { name: true } } } } },
     });
+    const entries = await prisma.$transaction((tx) => purchaseEntryNos(tx), { timeout: 30_000 });
     const sum = (xs: number[]) => round2(xs.reduce((a, b) => a + b, 0));
     const body: PurchaseDTO[] = rows.map((p) => ({
-      id: p.id, supplierName: p.supplierName, supplierGstin: p.supplierGstin, invoiceNo: p.invoiceNo, invoiceDate: istDay(p.invoiceDate),
+      id: p.id, entryNo: entries.get(p.id) ?? "", supplierName: p.supplierName, supplierGstin: p.supplierGstin, invoiceNo: p.invoiceNo, invoiceDate: istDay(p.invoiceDate),
       priceMode: p.priceMode as PurchaseDTO["priceMode"],
       taxable: sum(p.lines.map((l) => l.taxable)), tax: sum(p.lines.map((l) => l.taxAmt)), amount: sum(p.lines.map((l) => l.amount)),
       lines: p.lines.map((l) => ({

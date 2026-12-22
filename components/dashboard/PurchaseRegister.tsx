@@ -45,7 +45,7 @@ export default function PurchaseRegister({ products, onSaved }: { products: Prod
 
   const shown = useMemo(() => {
     const t = q.trim().toLowerCase();
-    return t ? bills.filter((b) => `${b.invoiceNo} ${b.supplierName} ${b.supplierGstin}`.toLowerCase().includes(t)) : bills;
+    return t ? bills.filter((b) => `${b.entryNo} ${b.invoiceNo} ${b.supplierName} ${b.supplierGstin}`.toLowerCase().includes(t)) : bills;
   }, [bills, q]);
   const totals = useMemo(() => ({
     taxable: round2(shown.reduce((a, b) => a + b.taxable, 0)),
@@ -66,10 +66,10 @@ export default function PurchaseRegister({ products, onSaved }: { products: Prod
   }
 
   function download() {
-    const head = ["Invoice date", "Invoice no", "Supplier", "GSTIN", "Price basis", "Product", "HSN", "GST %", "Qty", "Unit", "Packs/pcs", "Taxable", "GST", "Amount"];
+    const head = ["Entry no", "Invoice date", "Invoice no", "Supplier", "GSTIN", "Price basis", "Product", "HSN", "GST %", "Qty", "Unit", "Packs/pcs", "Taxable", "GST", "Amount"];
     const lines = [head.map(csvCell).join(",")];
     for (const b of shown) for (const l of b.lines) {
-      lines.push([dmy(b.invoiceDate), b.invoiceNo, b.supplierName, b.supplierGstin, MODE_LABEL[b.priceMode], l.productName, l.hsnCode, l.gstRate, l.quantity, UNIT_LABEL[l.quantityUnit], l.packs, l.taxable, l.tax, l.amount].map(csvCell).join(","));
+      lines.push([b.entryNo, dmy(b.invoiceDate), b.invoiceNo, b.supplierName, b.supplierGstin, MODE_LABEL[b.priceMode], l.productName, l.hsnCode, l.gstRate, l.quantity, UNIT_LABEL[l.quantityUnit], l.packs, l.taxable, l.tax, l.amount].map(csvCell).join(","));
     }
     const url = URL.createObjectURL(new Blob([lines.join("\r\n")], { type: "text/csv" }));
     const a = document.createElement("a");
@@ -89,7 +89,7 @@ export default function PurchaseRegister({ products, onSaved }: { products: Prod
           <DateRangeFilter value={range} onChange={(r) => { setRange(r); setMessage(null); }} />
           <div className="flex w-full flex-wrap items-end gap-2 sm:w-auto">
             <div className="w-full sm:w-56">
-              <label className="label" htmlFor="pr-q">Search bill no or supplier</label>
+              <label className="label" htmlFor="pr-q">Search bill no, entry no or supplier</label>
               <input id="pr-q" className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="e.g. 503045" />
             </div>
             <button type="button" className="btn btn-secondary" onClick={download} disabled={shown.length === 0}>
@@ -118,6 +118,7 @@ export default function PurchaseRegister({ products, onSaved }: { products: Prod
                 <details className="min-w-0 flex-1">
                   <summary className="cursor-pointer">
                     <span className="font-medium">{p.invoiceNo} · {p.supplierName}</span>
+                    <span className="block font-mono-app text-xs font-semibold text-primary">{p.entryNo}</span>
                     <span className="block text-xs text-muted-foreground">
                       {dmy(p.invoiceDate)} · {MODE_LABEL[p.priceMode]} · Taxable {formatMoney(p.taxable)} · GST {formatMoney(p.tax)} · Total {formatMoney(p.amount)}
                     </span>
@@ -217,7 +218,7 @@ function EditBill({ bill, products, onClose, onSaved }: { bill: PurchaseDTO; pro
   }
 
   return (
-    <Modal open wide title={`Edit bill ${bill.invoiceNo}`} onClose={onClose}>
+    <Modal open wide title={`Edit bill ${bill.invoiceNo} (${bill.entryNo})`} onClose={onClose}>
       <div className="space-y-4">
         {error && <Alert kind="error">{error}</Alert>}
         <div className="grid gap-3 sm:grid-cols-2">

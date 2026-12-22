@@ -246,7 +246,7 @@ export default function BulkReceiveModal({
         gstRate: Number(resolved[i].rate),
         mrp: resolved[i].needsMrp ? Number(resolved[i].mrp) : undefined,
       }));
-      const { results } = await api.bulkReceive({
+      const { results, entryNo } = await api.bulkReceive({
         supplierName: supplier.name.trim(), supplierGstin: supplier.gstin.trim(), invoiceNo: typedNo, invoiceDate, priceMode, rows: payloadRows,
       });
       // Clear the bill so a second tap can't post it again.
@@ -257,7 +257,7 @@ export default function BulkReceiveModal({
       setScanNotes([]);
       setSummary(results);
       await onDone(
-        `Bill ${typedNo} inwarded: ${results.filter((r) => r.action === "RESTOCK").length} restocked, ${results.filter((r) => r.action === "CREATE").length} created`,
+        `Bill ${typedNo} recorded, entry ${entryNo}: ${results.filter((r) => r.action === "RESTOCK").length} restocked, ${results.filter((r) => r.action === "CREATE").length} created`,
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Upload failed");
@@ -353,7 +353,7 @@ export default function BulkReceiveModal({
           </select>
         </div>
       </div>
-      {duplicate && <Alert kind="warning">Bill {duplicate.invoiceNo} from this supplier is already inwarded.</Alert>}
+      {duplicate && <Alert kind="warning">Bill {duplicate.invoiceNo} from this supplier is already inwarded as {duplicate.entryNo}.</Alert>}
 
       <p className="text-xs text-muted-foreground">
         Choose whether each quantity is in <b>M</b> (1,000 sticks) or <b>packs</b>. Price is the <b>total for that quantity</b>; it fills in from the product&apos;s last bill and you can change it. Imli and Lemon are in <b>pcs</b>.
