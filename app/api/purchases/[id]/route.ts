@@ -33,10 +33,10 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
 }
 
 /**
- * Corrects a saved supplier bill: supplier, invoice number and date, price mode, and each line's quantity,
- * price, GST rate and MRP. Products and the set of lines stay as they were (to change those, delete the bill
- * and enter it again). Stock moves by the difference in packs on each line, logged as an adjustment; refused
- * when stock has already gone below what the corrected bill would leave. Admin only.
+ * Corrects a saved supplier bill: supplier, invoice number and date, price mode, and the lines.
+ * Lines can be changed (including the product), added or removed. Stock moves by the difference in packs for
+ * each product, logged as an adjustment; refused when stock has already gone below what the corrected bill
+ * would leave. Admin only.
  */
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -50,9 +50,16 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
     const supplierRef = `${input.invoiceNo} · ${input.supplierName}`;
 
     await prisma.$transaction(async (tx) => {
-      const purchase = await tx.purchase.findUnique({ where: { id }, include: { lines: { include: { product: { select: { name: true } } } } } });
+      // Writing first locks the bill, so a second save waits and then sees the new lines.
+      await tx.purchase.updateMany({ where: { id }, data: { priceMode: input.priceMode } });
+      const purchase = await tx.purchase.findUnique({ where: { id }, include: { lines: true } });
       if (!purchase) throw new HttpError(404, "Purchase not found");
-      if (input.lines.length !== purchase.lines.length || !purchase.lines.every((l) => input.lines.some((x) => x.id === l.id))) {
+      const oldById = new Map(purchase.lines.map((l) => [l.id, l]));
+      const kept = input.lines.flatMap((l) => (l.id ? [l.id] : []));
+      if (
+        input.knownLineIds.length !== oldById.size || !input.knownLineIds.every((x) => oldById.has(x)) ||
+        new Set(kept).size !== kept.length || !kept.every((x) => oldById.has(x))
+      ) {
         throw new HttpError(400, "The bill's lines have changed; reload the register and try again");
       }
       const clash = await tx.purchase.findFirst({
@@ -60,29 +67,47 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
       });
       if (clash) throw new HttpError(409, `Bill ${input.invoiceNo} from this supplier is already inwarded`);
 
+      const ids = [...new Set([...input.lines.map((l) => l.productId), ...purchase.lines.map((l) => l.productId)])];
+      const products = new Map(
+        (await tx.product.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, hsnCode: true, sticksPerPack: true } })).map((p) => [p.id, p]),
+      );
+
       const errors: { row: number; error: string }[] = [];
-      const edits = purchase.lines.map((old, i) => {
-        const x = input.lines.find((l) => l.id === old.id)!;
-        const unit = x.unit;
-        const mrp = input.priceMode === "INCLUSIVE" ? null : x.mrp ?? null;
-        const f = purchaseLine({ mode: input.priceMode, quantity: x.quantity, unit, sticksPerPack: old.sticksPerPack, total: x.total, gstRate: x.gstRate, mrp });
-        if (!f) {
-          errors.push({ row: i + 1, error: input.priceMode === "MRP" && !mrp ? `${old.product.name}: enter the MRP per pack` : `${old.product.name}: the quantity doesn't come to a whole number of packs or pieces` });
+      const edits = input.lines.flatMap((x, i) => {
+        const row = i + 1;
+        const product = products.get(x.productId);
+        if (!product) {
+          errors.push({ row, error: `Line ${row}: that product no longer exists` });
+          return [];
         }
-        return { old, x, mrp, f };
+        const old = x.id ? oldById.get(x.id)! : null;
+        // An unchanged product keeps the pack size and HSN this bill was entered with.
+        const same = old?.productId === x.productId ? old : null;
+        const sticksPerPack = same?.sticksPerPack ?? (x.unit === "PCS" ? 1 : x.sticksPerPack ?? product.sticksPerPack ?? 0);
+        const hsnCode = same?.hsnCode ?? product.hsnCode ?? "";
+        const mrp = input.priceMode === "INCLUSIVE" ? null : x.mrp ?? null;
+        const f = purchaseLine({ mode: input.priceMode, quantity: x.quantity, unit: x.unit, sticksPerPack, total: x.total, gstRate: x.gstRate, mrp });
+        if (!hsnCode) errors.push({ row, error: `${product.name}: set its HSN code in Inventory first` });
+        if (!f) {
+          errors.push({ row, error: input.priceMode === "MRP" && !mrp ? `${product.name}: enter the MRP per pack` : `${product.name}: the quantity doesn't come to a whole number of packs or pieces` });
+          return [];
+        }
+        const data = {
+          productId: x.productId, hsnCode, sticksPerPack, gstRate: x.gstRate, quantity: x.quantity, quantityUnit: x.unit,
+          packs: f.packs, price: f.rate, priceUnit: f.rateUnit, mrp, taxable: f.taxable, taxAmt: f.tax, amount: f.amount,
+        };
+        return [{ id: old?.id, data }];
       });
       if (errors.length > 0) throw new HttpError(400, `${errors.length} problem${errors.length === 1 ? "" : "s"} in the lines`, { errors });
 
-      // Same product on two lines: net the changes so the stock check sees the combined effect.
+      // Netted per product, so moving a quantity between lines doesn't trip the stock check.
       const delta = new Map<string, number>();
-      for (const e of edits) delta.set(e.old.productId, (delta.get(e.old.productId) ?? 0) + (e.f!.packs - e.old.packs));
+      for (const e of edits) delta.set(e.data.productId, (delta.get(e.data.productId) ?? 0) + e.data.packs);
+      for (const l of purchase.lines) delta.set(l.productId, (delta.get(l.productId) ?? 0) - l.packs);
       for (const [productId, d] of delta) {
         if (d === 0) continue;
         const done = await tx.product.updateMany({ where: { id: productId, ...(d < 0 ? { stockQty: { gte: -d } } : {}) }, data: { stockQty: { increment: d } } });
-        if (done.count === 0) {
-          const name = purchase.lines.find((l) => l.productId === productId)!.product.name;
-          throw new HttpError(409, `Can't change: some of the ${name} from this bill has already left stock`);
-        }
+        if (done.count === 0) throw new HttpError(409, `Can't change: some of the ${products.get(productId)?.name} from this bill has already left stock`);
         await tx.stockMovement.create({
           data: { productId, change: d, type: "ADJUST", reason: "Purchase entry edited", supplierRef, staffId: user.id },
         });
@@ -92,11 +117,14 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
         where: { id },
         data: { supplierName: input.supplierName, supplierGstin: input.supplierGstin, invoiceNo: input.invoiceNo, invoiceDate: date, financialYear: fy, priceMode: input.priceMode },
       });
-      for (const { old, x, mrp, f } of edits) {
-        await tx.purchaseLine.update({
-          where: { id: old.id },
-          data: { gstRate: x.gstRate, quantity: x.quantity, quantityUnit: x.unit, packs: f!.packs, price: f!.rate, priceUnit: f!.rateUnit, mrp, taxable: f!.taxable, taxAmt: f!.tax, amount: f!.amount },
-        });
+      await tx.purchaseLine.deleteMany({ where: { purchaseId: id, id: { notIn: kept } } });
+      for (const e of edits) {
+        if (e.id) await tx.purchaseLine.update({ where: { id: e.id }, data: e.data });
+        else await tx.purchaseLine.create({ data: { ...e.data, purchaseId: id } });
+        // Remember a pack size typed here for a product that had none.
+        if (e.data.quantityUnit !== "PCS" && !products.get(e.data.productId)!.sticksPerPack) {
+          await tx.product.update({ where: { id: e.data.productId }, data: { sticksPerPack: e.data.sticksPerPack } });
+        }
       }
     }, { timeout: TRANSACTION_TIMEOUT_MS });
     return NextResponse.json({ ok: true });

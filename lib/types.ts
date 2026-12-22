@@ -670,17 +670,21 @@ export interface PurchaseDTO {
   taxable: number;
   tax: number;
   amount: number;
-  lines: { id: string; productName: string; hsnCode: string; gstRate: number; packs: number; quantity: number; quantityUnit: "M" | "PACK" | "PCS"; price: number; priceUnit: "M" | "PACK" | "PCS"; sticksPerPack: number; amount: number; mrp: number | null; taxable: number; tax: number }[];
+  lines: { id: string; productId: string; productName: string; hsnCode: string; gstRate: number; packs: number; quantity: number; quantityUnit: "M" | "PACK" | "PCS"; price: number; priceUnit: "M" | "PACK" | "PCS"; sticksPerPack: number; amount: number; mrp: number | null; taxable: number; tax: number }[];
 }
 
-/** Edit of a saved supplier bill: header fields plus the figures of each existing line (products and line set stay as they were). */
+/**
+ * Edit of a saved supplier bill: header fields plus the lines as they should now be. A line without an id is new;
+ * a line left out is removed. knownLineIds are the lines the bill had when the edit was opened.
+ */
 export interface PurchaseUpdateInput {
   supplierName: string;
   supplierGstin: string;
   invoiceNo: string;
   invoiceDate: string;
   priceMode: "MRP" | "INCLUSIVE" | "EXCLUSIVE";
-  lines: { id: string; quantity: number; unit: "M" | "PACK" | "PCS"; total: number; gstRate: number; mrp?: number }[];
+  knownLineIds: string[];
+  lines: { id?: string; productId: string; sticksPerPack?: number; quantity: number; unit: "M" | "PACK" | "PCS"; total: number; gstRate: number; mrp?: number }[];
 }
 
 export interface BulkReceiveResultRow {

@@ -294,8 +294,11 @@ export const purchaseUpdateSchema = z.object({
   invoiceNo: z.string().trim().toUpperCase().min(1, "Supplier invoice number is required").max(40),
   invoiceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Invoice date is required"),
   priceMode: z.enum(["MRP", "INCLUSIVE", "EXCLUSIVE"]),
+  knownLineIds: z.array(z.string().min(1)).max(500),
   lines: z.array(z.object({
-    id: z.string().min(1),
+    id: z.string().min(1).optional(),
+    productId: z.string().min(1, "Pick a product on every line"),
+    sticksPerPack: z.coerce.number().int().positive().optional(),
     quantity: z.coerce.number().finite().positive("Quantity must be more than zero"),
     unit: z.enum(["M", "PACK", "PCS"]),
     total: z.coerce.number().finite().positive("Price must be greater than zero"),

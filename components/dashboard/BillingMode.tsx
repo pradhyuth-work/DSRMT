@@ -81,7 +81,7 @@ export default function BillingMode({
           onError={(text) => setMessage({ kind: "error", text })} />
       )}
       {tab === "inwarding" && isAdmin && <InventoryInwarding products={data.products} movements={data.movements} onSaved={onSaved} />}
-      {tab === "purchases" && isAdmin && <PurchaseRegister onSaved={onSaved} />}
+      {tab === "purchases" && isAdmin && <PurchaseRegister products={data.products} onSaved={onSaved} />}
       {tab === "upload" && isAdmin && <UploadBills products={data.products} />}
       {tab === "reports" && isAdmin && <TaxReports />}
       {tab === "setup" && isAdmin && (

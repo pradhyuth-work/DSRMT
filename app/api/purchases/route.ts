@@ -35,7 +35,7 @@ export async function GET(req: Request) {
       priceMode: p.priceMode as PurchaseDTO["priceMode"],
       taxable: sum(p.lines.map((l) => l.taxable)), tax: sum(p.lines.map((l) => l.taxAmt)), amount: sum(p.lines.map((l) => l.amount)),
       lines: p.lines.map((l) => ({
-        id: l.id, productName: l.product.name, hsnCode: l.hsnCode, gstRate: l.gstRate, packs: l.packs, quantity: l.quantity,
+        id: l.id, productId: l.productId, productName: l.product.name, hsnCode: l.hsnCode, gstRate: l.gstRate, packs: l.packs, quantity: l.quantity,
         quantityUnit: l.quantityUnit as "M" | "PACK" | "PCS", price: l.price, priceUnit: l.priceUnit as "M" | "PACK" | "PCS",
         sticksPerPack: l.sticksPerPack, amount: l.amount, mrp: l.mrp, taxable: l.taxable, tax: l.taxAmt,
       })),
