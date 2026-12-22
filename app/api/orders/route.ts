@@ -3,7 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { HttpError, errorResponse } from "@/lib/api";
 import { ALL_ROLES, authorize } from "@/lib/auth";
-import { orderInclude, toOrderDTO } from "@/lib/orders";
+import { agentOrderScope, orderInclude, toOrderDTO } from "@/lib/orders";
 import type { FulfilmentStatus, OrderDTO } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -13,7 +13,8 @@ const LIMIT = 200;
 
 /**
  * Lists orders, newest first (?status=PENDING|BILLED|DISPATCHED|CANCELLED to filter).
- * Admin and stock see every order; agents only ever see orders they own.
+ * Admin and stock see every order; agents only see their own orders
+ * for outlets on their route.
  */
 export async function GET(req: Request) {
   try {
@@ -25,7 +26,7 @@ export async function GET(req: Request) {
 
     const where: Prisma.InvoiceWhereInput = {
       fulfilmentStatus: (status as FulfilmentStatus | null) ?? undefined,
-      staffId: user.role === "agent" ? user.id : undefined,
+      ...(user.role === "agent" ? agentOrderScope(user.id) : {}),
     };
     const orders = await prisma.invoice.findMany({
       where,

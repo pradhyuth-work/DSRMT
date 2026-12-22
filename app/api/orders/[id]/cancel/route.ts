@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { HttpError, TRANSACTION_TIMEOUT_MS, errorResponse } from "@/lib/api";
 import { authorize } from "@/lib/auth";
-import { lockInvoice, orderInclude, toOrderDTO } from "@/lib/orders";
+import { assertAgentOrder, lockInvoice, orderInclude, toOrderDTO } from "@/lib/orders";
 import { activeLiveEinvoice } from "@/lib/einvoice-live";
 import { assertNoCreditNotes } from "@/lib/credit-notes";
 import type { OrderDTO } from "@/lib/types";
@@ -24,7 +24,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       const invoice = await lockInvoice(tx, id);
 
       // Agents get a 404 for orders they don't own, so they can't probe other people's ids.
-      if (user.role === "agent" && invoice.staffId !== user.id) throw new HttpError(404, "Order not found");
+      if (user.role === "agent") await assertAgentOrder(tx, user.id, id);
       if (invoice.fulfilmentStatus === "CANCELLED") throw new HttpError(409, `Order ${id} is already cancelled`);
       if (user.role === "agent" && invoice.fulfilmentStatus !== "PENDING") {
         throw new HttpError(409, `Order ${id} has already been billed and can't be cancelled by an agent`);

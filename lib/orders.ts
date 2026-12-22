@@ -5,6 +5,20 @@ import { round2 } from "./money";
 import { effectiveSchemePrice } from "./products";
 import type { OrderDTO, Role, SaleItemInput } from "./types";
 
+/**
+ * The orders a field agent may see or change: their own, and only for outlets currently on
+ * their route. An outlet moved to another agent takes its order history out of view.
+ */
+export function agentOrderScope(agentId: string) {
+  return { staffId: agentId, outlet: { route: { agentId } } } satisfies Prisma.InvoiceWhereInput;
+}
+
+/** Throws 404 (so ids can't be probed) unless the order is inside agentOrderScope. */
+export async function assertAgentOrder(db: Prisma.TransactionClient, agentId: string, invoiceId: string): Promise<void> {
+  const found = await db.invoice.count({ where: { id: invoiceId, ...agentOrderScope(agentId) } });
+  if (!found) throw new HttpError(404, "Order not found");
+}
+
 export interface PricedLine {
   productId: string;
   productName: string;

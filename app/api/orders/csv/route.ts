@@ -3,7 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { HttpError, csvResponse, errorResponse, toCsv } from "@/lib/api";
 import { ALL_ROLES, authorize } from "@/lib/auth";
-import { orderInclude, toOrderDTO } from "@/lib/orders";
+import { agentOrderScope, orderInclude, toOrderDTO } from "@/lib/orders";
 import { formatMoney, splitOrderGst } from "@/lib/money";
 import type { FulfilmentStatus } from "@/lib/types";
 
@@ -14,7 +14,7 @@ const STATUSES: FulfilmentStatus[] = ["PENDING", "BILLED", "DISPATCHED", "CANCEL
 /**
  * Downloads the currently-filtered orders list as CSV — same ?status= filter as GET
  * /api/orders (omit it for every status, matching the "All" chip). Agents only ever see
- * their own orders, same scoping as the list view.
+ * what the list view shows them.
  */
 export async function GET(req: Request) {
   try {
@@ -26,7 +26,7 @@ export async function GET(req: Request) {
 
     const where: Prisma.InvoiceWhereInput = {
       fulfilmentStatus: (status as FulfilmentStatus | null) ?? undefined,
-      staffId: user.role === "agent" ? user.id : undefined,
+      ...(user.role === "agent" ? agentOrderScope(user.id) : {}),
     };
     const orders = await prisma.invoice.findMany({
       where,

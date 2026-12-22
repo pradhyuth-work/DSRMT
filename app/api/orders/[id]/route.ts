@@ -4,7 +4,7 @@ import { HttpError, TRANSACTION_TIMEOUT_MS, errorResponse, parseBody } from "@/l
 import { authorize } from "@/lib/auth";
 import { updateOrderSchema } from "@/lib/validation";
 import { round2, statusFor } from "@/lib/money";
-import { lockInvoice, orderInclude, priceLines, toOrderDTO } from "@/lib/orders";
+import { assertAgentOrder, lockInvoice, orderInclude, priceLines, toOrderDTO } from "@/lib/orders";
 import type { OrderDTO } from "@/lib/types";
 
 /**
@@ -21,14 +21,17 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     const order = await prisma.$transaction(async (tx) => {
       const invoice = await lockInvoice(tx, id);
       // Agents get a 404 for orders they don't own, so they can't probe other people's ids.
-      if (user.role === "agent" && invoice.staffId !== user.id) throw new HttpError(404, "Order not found");
+      if (user.role === "agent") await assertAgentOrder(tx, user.id, id);
       if (invoice.fulfilmentStatus !== "PENDING") {
         throw new HttpError(409, `Only pending orders can be edited; ${id} is ${invoice.fulfilmentStatus.toLowerCase()}`);
       }
 
       if (input.outletId !== undefined && input.outletId !== invoice.outletId) {
-        const outlet = await tx.outlet.findUnique({ where: { id: input.outletId }, select: { id: true } });
+        const outlet = await tx.outlet.findUnique({ where: { id: input.outletId }, select: { id: true, route: { select: { agentId: true } } } });
         if (!outlet) throw new HttpError(400, "Outlet not found");
+        if (user.role === "agent" && outlet.route?.agentId !== user.id) {
+          throw new HttpError(403, "This outlet isn't on your route");
+        }
         const payments = await tx.paymentCollection.count({ where: { invoiceId: id } });
         if (payments > 0) throw new HttpError(409, "Can't move an order with payments to another outlet");
       }

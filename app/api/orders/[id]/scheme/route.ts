@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { HttpError, TRANSACTION_TIMEOUT_MS, errorResponse, parseBody } from "@/lib/api";
 import { authorize } from "@/lib/auth";
-import { lockInvoice, orderInclude, toOrderDTO } from "@/lib/orders";
+import { assertAgentOrder, lockInvoice, orderInclude, toOrderDTO } from "@/lib/orders";
 import { round2, statusFor } from "@/lib/money";
 import { lineAmount } from "@/lib/gst";
 import { effectiveSchemePrice } from "@/lib/products";
@@ -25,9 +25,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
 
     const order = await prisma.$transaction(async (tx) => {
       const invoice = await lockInvoice(tx, id);
-      if (user.role === "agent" && invoice.staffId !== user.id) {
-        throw new HttpError(403, "You can only change orders you created");
-      }
+      if (user.role === "agent") await assertAgentOrder(tx, user.id, id);
       if (invoice.fulfilmentStatus !== "PENDING") {
         throw new HttpError(409, "Scheme pricing can only be changed before the order is billed");
       }
