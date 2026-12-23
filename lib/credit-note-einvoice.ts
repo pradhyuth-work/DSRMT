@@ -19,12 +19,15 @@ export async function buildCreditEinvoice(id: string) {
   if (!n) throw new HttpError(404, "Credit note not found");
   if (!n.buyerGstin) throw new HttpError(400, "This shop has no GSTIN (B2C), so no e-invoice is needed");
   const bills = billsOf(n.items, await billsByItem(n.items.map((i) => i.invoiceItemId)));
+  // Goods from bills on different tax types: if any line's tax rests on MRP, the note is built the MRP way (gap shown as discount).
+  const gap = n.items.reduce((s, i) => s + i.taxable + i.taxAmt, 0) - n.totalAmount;
   const source = {
     ...n.invoice,
     invoiceNumber: n.number,
     billedAt: n.noteDate,
     totalAmount: n.totalAmount,
     fulfilmentStatus: "DISPATCHED",
+    taxMode: gap > 1 ? "MRP" : n.invoice.taxMode,
     billedOutside: false,
     vehicleNo: null,
     items: n.items,
@@ -34,7 +37,11 @@ export async function buildCreditEinvoice(id: string) {
   const doc = built.json as Record<string, unknown> & { DocDtls: { Typ: string; No: string; Dt: string } };
   delete doc.EwbDtls;
   doc.DocDtls.Typ = "CRN";
-  doc.RefDtls = { PrecDocDtls: (bills.length ? bills : [n.invoice]).map((b) => ({ InvNo: irpDocNumber(b.invoiceNumber!), InvDt: ist(b.billedAt!, false).replace(/-/g, "/") })) };
+  // The reference is optional on the portal. A hand-typed bill number it would refuse is left out rather than failing the note.
+  const refs = (bills.length ? bills : [n.invoice])
+    .map((b) => ({ InvNo: irpDocNumber(b.invoiceNumber!), InvDt: ist(b.billedAt ?? b.createdAt, false).replace(/-/g, "/") }))
+    .filter((r) => /^[A-Za-z1-9][A-Za-z0-9/-]{0,15}$/.test(r.InvNo));
+  if (refs.length) doc.RefDtls = { PrecDocDtls: refs };
   return { note: n, doc };
 }
 

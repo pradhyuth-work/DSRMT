@@ -35,7 +35,9 @@ async function main() {
   const b1 = await bill(shop.id, 1, [[lights, 10, 300.15], [red, 5, 150.4]]);
   const b2 = await bill(shop.id, 8, [[lights, 6, 306.86]]);
   const b3 = await bill(shop.id, 15, [[lights, 4, 310.33], [red, 3, 151.33]], { balanceDue: 0, paidAmount: 1695, status: "PAID" });
-  await bill(shop.id, 2, [[lights, 50, 300]], { billedOutside: true, balanceDue: 0, paidAmount: 15000, status: "PAID" });
+  // An order from before bill numbers: its own id stands in for one, so it can't be quoted on a credit note.
+  const unnumbered = await bill(shop.id, 2, [[lights, 50, 300]], { billedOutside: true, balanceDue: 0, paidAmount: 15000, status: "PAID" });
+  await prisma.invoice.update({ where: { id: unnumbered.id }, data: { invoiceNumber: unnumbered.id } });
   await bill(shop.id, 3, [[lights, 50, 300]], { fulfilmentStatus: "CANCELLED" });
   const foreign = await bill(other.id, 4, [[lights, 9, 300]]);
 
@@ -82,6 +84,42 @@ async function main() {
   const tot = (k: "subtotal" | "taxAmt") => round2(notes.flatMap((x) => x.items).reduce((s, i) => s + i[k], 0));
   assert.equal(tot("subtotal"), round2(items.reduce((s, i) => s + i.subtotal, 0)));
   assert.equal(tot("taxAmt"), round2(items.reduce((s, i) => s + i.taxAmt!, 0)));
+
+  // Bills made outside the app: hand-typed amount, no GST saved, no billed date on the oldest ones.
+  const old = await outlet("Old", "29ABCDE1234F1Z5");
+  const lemon = await prisma.product.create({ data: { productCode: top + 3, name: `Lemon ${tag}`, unitPrice: 10.5, taxMode: "INCLUSIVE", hsnCode: "17049090", gstRate: 5, stockQty: 1000 } });
+  const bare = async (no: string, day: number, items: [string, number, number][], totalAmount: number, extra: Record<string, unknown> = {}) => {
+    const at = new Date(Date.UTC(2026, 9, day));
+    return prisma.invoice.create({ data: { invoiceNumber: `${no}${tag}`, outletId: old.id, staffId: staff.id, totalAmount, balanceDue: totalAmount, fulfilmentStatus: "DISPATCHED", billedAt: at, createdAt: at, billedOutside: true,
+      items: { create: items.map(([productId, quantity, unitPrice]) => ({ productId, quantity, unitPrice, subtotal: round2(quantity * unitPrice) })) }, ...extra } });
+  };
+  // Lines say 3,000 + 105 but 2,794.50 was typed on the bill: a tenth less.
+  const o1 = await bare("M/", 1, [[lights.id, 10, 300], [lemon.id, 10, 10.5]], 2794.5, { billedAt: null });
+  const o2 = await bare("N/", 5, [[lights.id, 4, 306.86]], 1227);
+  const inApp = await bill(old.id, 20, [[lights, 2, 310]]);
+  const or = await outletReturnable(old.id);
+  assert.deepEqual([or.bills, or.outside, or.skipped], [3, 2, 0]);
+  assert.equal(or.products[0].quantity, 16); assert.equal(or.products[0].minPrice, 270);
+  const oa = (items: [string, number][]) => ({ outletId: old.id, items: items.map(([productId, quantity]) => ({ productId, quantity })), reason: "Expired", restock: false });
+  const op = await previewCreditNote(oa([[lights.id, 8], [lemon.id, 4]]));
+  assert.deepEqual(op.lines.map((l) => [l.invoiceNumber, l.quantity, l.unitPrice, l.amount, l.outside]), [
+    [inApp.invoiceNumber, 2, 310, 620, false], [o2.invoiceNumber, 4, 306.86, 1227.44, true], [o1.invoiceNumber, 2, 270, 540, true], [o1.invoiceNumber, 4, 9.45, 37.8, true]]);
+  // Tax: MRP way for 8 Lights (340 x 40/140 each), taken out of the amount for Lemon (5% in 37.80).
+  assert.ok(Math.abs(op.tax - (8 * 340 * 40 / 140 + 37.8 * 5 / 105)) < 0.05, `tax ${op.tax}`);
+  const on = await createCreditNote(oa([[lights.id, 8], [lemon.id, 4]]), user);
+  assert.equal(on.totalAmount, op.total);
+  const oe = (await buildCreditEinvoice(on.id)).doc as unknown as { ValDtls: { TotInvVal: number; RndOffAmt: number }; RefDtls: { PrecDocDtls: unknown[] } };
+  assert.equal(oe.ValDtls.TotInvVal, on.totalAmount); assert.ok(Math.abs(oe.ValDtls.RndOffAmt) <= 1);
+  assert.ok((await creditNotePrintHtml(on.id)).includes(`INVOICE ${o1.invoiceNumber} dated`));
+  // One outside bill by itself, then everything left: the bills are credited to what was typed on them, and nothing is owed.
+  const r1 = await returnable(o1.id);
+  await createCreditNote({ invoiceId: o1.id, items: [{ invoiceItemId: r1.items.find((i) => i.name === lights.name)!.invoiceItemId, quantity: 3 }], reason: "Damaged", restock: false }, user);
+  await createCreditNote(oa([[lights.id, 5], [lemon.id, 6]]), user);
+  const oc = (await prisma.creditNote.findMany({ where: { outletId: old.id } })).reduce((s, x) => s + x.totalAmount, 0);
+  assert.ok(Math.abs(oc - (o1.totalAmount + o2.totalAmount + inApp.totalAmount)) <= 2, `credited ${oc}`);
+  assert.ok((await prisma.invoice.findMany({ where: { outletId: old.id } })).every((b) => b.balanceDue >= 0 && b.balanceDue <= 1));
+  await assert.rejects(returnable(unnumbered.id), /no bill number/);
+  await assert.rejects(createCreditNote(oa([[lights.id, 1]]), user), /only 0 left/);
 
   // Ledger, printed note, e-invoice and GST report.
   const ledger = (await buildReports()).outletLedgers.find((l) => l.outletId === shop.id)!;

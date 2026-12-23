@@ -57,7 +57,7 @@ export default function SalesReturns({ data, onSaved }: { data: DashboardData; o
   const bills = useMemo(() => {
     const q = search.trim().toLowerCase();
     return searchable
-      .filter((o) => o.invoiceNumber && !o.billedOutside && (o.fulfilmentStatus === "BILLED" || o.fulfilmentStatus === "DISPATCHED"))
+      .filter((o) => o.invoiceNumber && o.invoiceNumber !== o.id && (o.fulfilmentStatus === "BILLED" || o.fulfilmentStatus === "DISPATCHED"))
       .filter((o) => !q || o.outletName.toLowerCase().includes(q) || (!!billKey(q) && billKey(o.invoiceNumber ?? "").includes(billKey(q))))
       .sort((a, b) => (b.billedAt ?? "").localeCompare(a.billedAt ?? ""))
       .slice(0, q ? 20 : 5);
@@ -124,13 +124,14 @@ export default function SalesReturns({ data, onSaved }: { data: DashboardData; o
               <div key={l} className="flex justify-between gap-3"><span className="text-muted-foreground">{l}</span><span className="tabular-nums">{formatMoney(v)}</span></div>
             ))}
             <div className="flex justify-between gap-3 text-base font-bold"><span>Credit note total</span><span className="tabular-nums">{formatMoney(preview.total)}</span></div>
+            {preview.lines.some((l) => l.outside) && <p className="text-xs text-muted-foreground">Bills made outside the app have no GST saved here, so theirs is worked out on today&apos;s MRP and GST rate.</p>}
           </div>
           {shop && (
             <div className="card space-y-2 p-5 text-sm">
               <h4 className="font-semibold">Taken from these bills</h4>
               {preview.lines.map((l, i) => (
                 <div key={i} className="flex justify-between gap-3">
-                  <span className="min-w-0"><span className="block font-mono font-bold">{l.invoiceNumber}</span><span className="block break-words text-xs text-muted-foreground">{l.quantity} × {l.name} at {formatMoney(l.unitPrice)}</span></span>
+                  <span className="min-w-0"><span className="block font-mono font-bold">{l.invoiceNumber}</span><span className="block break-words text-xs text-muted-foreground">{l.quantity} × {l.name} at {formatMoney(l.unitPrice)}{l.outside ? " · outside app" : ""}</span></span>
                   <span className="shrink-0 tabular-nums">{formatMoney(l.amount)}</span>
                 </div>
               ))}
@@ -158,8 +159,8 @@ export default function SalesReturns({ data, onSaved }: { data: DashboardData; o
           {shop && (
             <div className="text-sm">
               <b>{shop.outletName}</b>
-              <div className="text-xs text-muted-foreground">{shop.bills} bill{shop.bills === 1 ? "" : "s"} · owes {formatMoney(shop.balanceDue)} on open bills</div>
-              <div className="text-xs text-muted-foreground">Credited at the price billed, newest bill first.{shop.skipped ? ` ${shop.skipped} other bill${shop.skipped === 1 ? " is" : "s are"} not counted (made outside the app or for another state).` : ""}</div>
+              <div className="text-xs text-muted-foreground">{shop.bills} bill{shop.bills === 1 ? "" : "s"}{shop.outside ? ` (${shop.outside} made outside the app)` : ""} · owes {formatMoney(shop.balanceDue)} on open bills</div>
+              <div className="text-xs text-muted-foreground">Credited at the price billed, newest bill first.{shop.skipped ? ` ${shop.skipped} older order${shop.skipped === 1 ? " is" : "s are"} not counted (no bill number, or for another state).` : ""}</div>
             </div>
           )}
           {bill?.items.map((i) => (
@@ -170,7 +171,7 @@ export default function SalesReturns({ data, onSaved }: { data: DashboardData; o
             <QtyRow key={p.productId} name={p.name} value={qty[p.productId] ?? 0} left={p.quantity - p.returned} onChange={(v) => set(p.productId, v, p.quantity - p.returned)}
               detail={`Sold ${p.quantity} on ${p.bills} bill${p.bills === 1 ? "" : "s"} at ${formatMoney(p.minPrice)}${p.maxPrice > p.minPrice ? ` to ${formatMoney(p.maxPrice)}` : ""}${p.returned ? ` · ${p.returned} already returned` : ""}`} />
           ))}
-          {shop && shop.products.length === 0 ? <EmptyState>No bill made in the app for this shop yet.</EmptyState> : <>
+          {shop && shop.products.length === 0 ? <EmptyState>No bill for this shop yet.</EmptyState> : <>
           <div className="card space-y-3 p-4">
             <div className="text-xs text-muted-foreground">Reason</div>
             <div className="flex flex-wrap gap-2" role="group" aria-label="Reason">
@@ -208,7 +209,7 @@ export default function SalesReturns({ data, onSaved }: { data: DashboardData; o
                 </button>
               ))}
               {searchFailed && <Alert kind="warning">Could not check older bills. Only the latest orders were searched.</Alert>}
-              {bills.length === 0 && <EmptyState>{searching ? "Searching older bills…" : "No bill found. Only bills made in the app can be returned against."}</EmptyState>}
+              {bills.length === 0 && <EmptyState>{searching ? "Searching older bills…" : "No bill found."}</EmptyState>}
             </div>
             )}
           </div>

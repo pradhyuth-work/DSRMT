@@ -1150,7 +1150,9 @@ export interface OutletReturnableDTO {
   /** Owed on the outlet's open bills. */
   balanceDue: number;
   bills: number;
-  /** Bills that can't be returned against here: made outside the app, or for another state. */
+  /** How many of those bills were made outside the app. */
+  outside: number;
+  /** Bills that can't be returned against here: no bill number, or for another state. */
   skipped: number;
   products: { productId: string; name: string; quantity: number; returned: number; bills: number; minPrice: number; maxPrice: number }[];
 }
@@ -1158,7 +1160,7 @@ export interface OutletReturnableDTO {
 export interface CreditPreviewDTO {
   number: string;
   /** What is taken from which bill. */
-  lines: { invoiceNumber: string; name: string; quantity: number; unitPrice: number; amount: number }[];
+  lines: { invoiceNumber: string; name: string; quantity: number; unitPrice: number; amount: number; outside: boolean }[];
   total: number;
   taxable: number;
   tax: number;
