@@ -12,3 +12,22 @@ export async function creditNotesReady(db: Prisma.TransactionClient = prisma): P
   ready = rows[0]?.ok === true;
   return ready;
 }
+
+export interface CreditedBill { id: string; invoiceNumber: string | null; billedAt: Date | null; createdAt: Date }
+
+/** The bill each credited line came from, by invoice item id. A credit note can take goods from several bills of one outlet. */
+export async function billsByItem(invoiceItemIds: string[], db: Prisma.TransactionClient = prisma): Promise<Map<string, CreditedBill>> {
+  if (invoiceItemIds.length === 0) return new Map();
+  const rows = await db.invoiceItem.findMany({
+    where: { id: { in: [...new Set(invoiceItemIds)] } },
+    select: { id: true, invoice: { select: { id: true, invoiceNumber: true, billedAt: true, createdAt: true } } },
+  });
+  return new Map(rows.map((r) => [r.id, r.invoice]));
+}
+
+/** The different bills behind a note's lines, oldest first. */
+export function billsOf(items: { invoiceItemId: string }[], byItem: Map<string, CreditedBill>): CreditedBill[] {
+  const bills = new Map<string, CreditedBill>();
+  for (const it of items) { const b = byItem.get(it.invoiceItemId); if (b) bills.set(b.id, b); }
+  return [...bills.values()].sort((a, b) => (a.billedAt ?? a.createdAt).getTime() - (b.billedAt ?? b.createdAt).getTime());
+}

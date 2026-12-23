@@ -1115,13 +1115,22 @@ export interface ExternalBillDTO {
   items: { product: string; hsn: string; qty: number; rate: number; mrp: number | null; gstRate: number; taxable: number; tax: number; gross: number }[];
 }
 
-export interface CreditNoteInput {
-  invoiceId: string;
-  items: { invoiceItemId: string; quantity: number }[];
+interface CreditNoteCommon {
   reason: string;
   /** Put the returned units back into stock. */
   restock: boolean;
 }
+/** Goods returned against one bill. */
+export interface BillCreditInput extends CreditNoteCommon {
+  invoiceId: string;
+  items: { invoiceItemId: string; quantity: number }[];
+}
+/** Goods returned by an outlet from any of its bills; the app picks the bills, newest first. */
+export interface OutletCreditInput extends CreditNoteCommon {
+  outletId: string;
+  items: { productId: string; quantity: number }[];
+}
+export type CreditNoteInput = BillCreditInput | OutletCreditInput;
 
 export interface ReturnableDTO {
   invoiceId: string;
@@ -1134,8 +1143,22 @@ export interface ReturnableDTO {
   items: { invoiceItemId: string; name: string; quantity: number; returned: number; unitPrice: number; gstRate: number }[];
 }
 
+/** Everything an outlet can still return, added up over its bills. */
+export interface OutletReturnableDTO {
+  outletId: string;
+  outletName: string;
+  /** Owed on the outlet's open bills. */
+  balanceDue: number;
+  bills: number;
+  /** Bills that can't be returned against here: made outside the app, or for another state. */
+  skipped: number;
+  products: { productId: string; name: string; quantity: number; returned: number; bills: number; minPrice: number; maxPrice: number }[];
+}
+
 export interface CreditPreviewDTO {
   number: string;
+  /** What is taken from which bill. */
+  lines: { invoiceNumber: string; name: string; quantity: number; unitPrice: number; amount: number }[];
   total: number;
   taxable: number;
   tax: number;

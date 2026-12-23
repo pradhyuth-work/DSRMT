@@ -1,5 +1,5 @@
 // IRN for a credit note to a GSTIN buyer. It is the bill's own e-invoice document with the returned lines,
-// type CRN, pointing back at the invoice. The result is kept on the credit note, apart from the bill's IRN.
+// type CRN, pointing back at the invoice (or invoices) the goods were on. The result is kept on the credit note, apart from the bill's IRN.
 import { prisma } from "@/lib/prisma";
 import { HttpError } from "@/lib/api";
 import { buildEinvoice, einvoiceInclude } from "@/lib/einvoice";
@@ -7,6 +7,7 @@ import { gspConfig, gspPost } from "@/lib/gstin-client";
 import { str } from "@/lib/gsp-parse";
 import { irpDocNumber } from "@/lib/invoice-series";
 import { requireCreditNotes } from "@/lib/credit-notes";
+import { billsByItem, billsOf } from "@/lib/credit-ready";
 import { ist } from "@/lib/invoice-view";
 
 export async function buildCreditEinvoice(id: string) {
@@ -17,6 +18,7 @@ export async function buildCreditEinvoice(id: string) {
   });
   if (!n) throw new HttpError(404, "Credit note not found");
   if (!n.buyerGstin) throw new HttpError(400, "This shop has no GSTIN (B2C), so no e-invoice is needed");
+  const bills = billsOf(n.items, await billsByItem(n.items.map((i) => i.invoiceItemId)));
   const source = {
     ...n.invoice,
     invoiceNumber: n.number,
@@ -32,7 +34,7 @@ export async function buildCreditEinvoice(id: string) {
   const doc = built.json as Record<string, unknown> & { DocDtls: { Typ: string; No: string; Dt: string } };
   delete doc.EwbDtls;
   doc.DocDtls.Typ = "CRN";
-  doc.RefDtls = { PrecDocDtls: [{ InvNo: irpDocNumber(n.invoice.invoiceNumber!), InvDt: ist(n.invoice.billedAt!, false).replace(/-/g, "/") }] };
+  doc.RefDtls = { PrecDocDtls: (bills.length ? bills : [n.invoice]).map((b) => ({ InvNo: irpDocNumber(b.invoiceNumber!), InvDt: ist(b.billedAt!, false).replace(/-/g, "/") })) };
   return { note: n, doc };
 }
 

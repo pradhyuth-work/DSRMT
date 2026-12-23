@@ -4,8 +4,8 @@ import { HttpError, TRANSACTION_TIMEOUT_MS } from "@/lib/api";
 import { round2, statusFromBalance } from "@/lib/money";
 import { computeLine, type TaxMode } from "@/lib/gst";
 import { lockInvoice } from "@/lib/orders";
-import { creditNotesReady } from "@/lib/credit-ready";
-import type { AuthUser, CreditNoteDTO, CreditNoteInput, CreditPreviewDTO, ReturnableDTO } from "@/lib/types";
+import { billsByItem, billsOf, creditNotesReady } from "@/lib/credit-ready";
+import type { AuthUser, BillCreditInput, CreditNoteDTO, CreditNoteInput, CreditPreviewDTO, OutletCreditInput, OutletReturnableDTO, ReturnableDTO } from "@/lib/types";
 
 export const CREDIT_PREFIX = "MTC";
 /** The series was started outside the app, so the first note made here is MTC-3. */
@@ -26,19 +26,46 @@ async function loadBill(db: Prisma.TransactionClient, invoiceId: string): Promis
   return inv;
 }
 
-/** What has already been returned against each line of a bill. */
-async function returnedSoFar(db: Prisma.TransactionClient, invoiceId: string) {
-  const notes = await db.creditNote.findMany({ where: { invoiceId }, include: { items: true } });
-  const byItem = new Map<string, { qty: number; amount: number; tax: number; taxable: number }>();
-  for (const n of notes) {
-    for (const it of n.items) {
-      const x = byItem.get(it.invoiceItemId) ?? { qty: 0, amount: 0, tax: 0, taxable: 0 };
-      x.qty += it.quantity; x.amount = round2(x.amount + it.subtotal); x.tax = round2(x.tax + it.taxAmt); x.taxable = round2(x.taxable + it.taxable);
-      byItem.set(it.invoiceItemId, x);
-    }
-  }
-  return { byItem, total: round2(notes.reduce((s, n) => s + n.totalAmount, 0)), numbers: notes.map((n) => n.number) };
+/**
+ * The outlet's bills that goods can be returned against, newest first. One credit note has one place of
+ * supply, so bills for another state than the latest one are left out (each can still be returned by itself).
+ */
+async function outletBills(db: Prisma.TransactionClient, outletId: string): Promise<{ bills: Bill[]; skipped: number }> {
+  const all = await db.invoice.findMany({
+    where: { outletId, fulfilmentStatus: { in: ["BILLED", "DISPATCHED"] } },
+    include: { outlet: true, items: { include: { product: true }, orderBy: { id: "asc" } } },
+    orderBy: [{ billedAt: "desc" }, { id: "desc" }],
+  });
+  const inApp = all.filter((i) => i.invoiceNumber && !i.billedOutside);
+  const bills = inApp.filter((i) => i.placeOfSupply === inApp[0].placeOfSupply);
+  return { bills, skipped: all.length - bills.length };
 }
+
+type Done = { qty: number; amount: number; tax: number; taxable: number };
+const NONE: Done = { qty: 0, amount: 0, tax: 0, taxable: 0 };
+
+/** What has already been returned against each line, and credited against each bill, by any credit note. */
+async function returnedSoFar(db: Prisma.TransactionClient, bills: Bill[]) {
+  const billOf = new Map(bills.flatMap((b) => b.items.map((it) => [it.id, b.id] as const)));
+  const notes = await db.creditNote.findMany({ where: { items: { some: { invoiceItemId: { in: [...billOf.keys()] } } } }, include: { items: true }, orderBy: { seq: "asc" } });
+  const byItem = new Map<string, Done>();
+  const byBill = new Map<string, number>();
+  for (const n of notes) {
+    const share = new Map<string, number>();
+    for (const it of n.items) {
+      const bill = billOf.get(it.invoiceItemId);
+      if (!bill) continue;
+      const x = byItem.get(it.invoiceItemId) ?? NONE;
+      byItem.set(it.invoiceItemId, { qty: x.qty + it.quantity, amount: round2(x.amount + it.subtotal), tax: round2(x.tax + it.taxAmt), taxable: round2(x.taxable + it.taxable) });
+      share.set(bill, round2((share.get(bill) ?? 0) + it.subtotal));
+    }
+    // A note on one bill credited its rounded total; one over several bills credited each its own lines.
+    const single = share.size === 1 && n.items.every((it) => billOf.has(it.invoiceItemId));
+    for (const [bill, amount] of share) byBill.set(bill, round2((byBill.get(bill) ?? 0) + (single ? n.totalAmount : amount)));
+  }
+  return { byItem, byBill, numbers: notes.map((n) => n.number) };
+}
+type Returned = Awaited<ReturnType<typeof returnedSoFar>>;
 
 /** The tax snapshot of a bill line, worked out now for an old line that has none. */
 function lineSnapshot(inv: Bill, it: Bill["items"][number]) {
@@ -49,18 +76,41 @@ function lineSnapshot(inv: Bill, it: Bill["items"][number]) {
   return { rate, taxable: c.taxable, tax: c.tax };
 }
 
+/** Spreads the products asked for over the outlet's bills, newest first, never past what is left on a line. */
+function pickLines(bills: Bill[], done: Returned, wanted: OutletCreditInput["items"]): BillCreditInput["items"] {
+  const asked = new Map<string, number>();
+  for (const w of wanted) asked.set(w.productId, (asked.get(w.productId) ?? 0) + w.quantity);
+  const picks: BillCreditInput["items"] = [];
+  for (const [productId, quantity] of asked) {
+    let left = quantity;
+    for (const it of bills.flatMap((b) => b.items)) {
+      if (left <= 0) break;
+      if (it.productId !== productId) continue;
+      const take = Math.min(left, it.quantity - (done.byItem.get(it.id)?.qty ?? 0));
+      if (take <= 0) continue;
+      picks.push({ invoiceItemId: it.id, quantity: take });
+      left -= take;
+    }
+    if (left > 0) {
+      const name = bills.flatMap((b) => b.items).find((it) => it.productId === productId)?.product.name;
+      throw new HttpError(400, name ? `${name}: only ${quantity - left} left to return` : "That product is not on this outlet's bills");
+    }
+  }
+  return picks;
+}
+
 /**
  * The credit lines and total for the quantities asked. Each line is that share of what was billed; returning
  * the last units takes exactly what is left, so several part returns add up to the bill to the paisa.
  */
-async function work(db: Prisma.TransactionClient, inv: Bill, wanted: CreditNoteInput["items"]) {
-  const done = await returnedSoFar(db, inv.id);
+function work(bills: Bill[], done: Returned, wanted: BillCreditInput["items"]) {
   const asked = new Map<string, number>();
   for (const w of wanted) asked.set(w.invoiceItemId, (asked.get(w.invoiceItemId) ?? 0) + w.quantity);
   const lines = [...asked].filter(([, q]) => q > 0).map(([invoiceItemId, quantity]) => {
-    const it = inv.items.find((x) => x.id === invoiceItemId);
-    if (!it) throw new HttpError(400, "That product is not on this bill");
-    const prior = done.byItem.get(it.id) ?? { qty: 0, amount: 0, tax: 0, taxable: 0 };
+    const inv = bills.find((b) => b.items.some((x) => x.id === invoiceItemId));
+    const it = inv?.items.find((x) => x.id === invoiceItemId);
+    if (!inv || !it) throw new HttpError(400, "That product is not on this bill");
+    const prior = done.byItem.get(it.id) ?? NONE;
     const left = it.quantity - prior.qty;
     if (quantity > left) throw new HttpError(400, `${it.product.name}: only ${left} left to return`);
     const s = lineSnapshot(inv, it);
@@ -70,33 +120,61 @@ async function work(db: Prisma.TransactionClient, inv: Bill, wanted: CreditNoteI
     // An even number of paise, so CGST and SGST match (the portal insists).
     const taxAmt = last ? round2(s.tax - prior.tax) : round2(2 * round2((s.tax * share) / 2));
     const taxable = last ? round2(s.taxable - prior.taxable) : round2(s.taxable * share);
-    return { invoiceItemId: it.id, productId: it.productId, name: it.product.name, quantity, unitPrice: it.unitPrice, subtotal, mrp: it.mrp ?? it.product.mrp, hsnCode: it.hsnCode ?? it.product.hsnCode, gstRate: s.rate, taxable, taxAmt };
+    return { bill: inv, name: it.product.name, data: { invoiceItemId: it.id, productId: it.productId, quantity, unitPrice: it.unitPrice, subtotal, mrp: it.mrp ?? it.product.mrp, hsnCode: it.hsnCode ?? it.product.hsnCode, gstRate: s.rate, taxable, taxAmt } };
   });
   if (lines.length === 0) throw new HttpError(400, "Enter a quantity to return");
-  const exact = round2(lines.reduce((s, l) => s + l.subtotal, 0));
-  const everything = inv.items.every((it) => (done.byItem.get(it.id)?.qty ?? 0) + (asked.get(it.id) ?? 0) >= it.quantity);
-  // Rupees, like the bill; never more than what is left of the bill.
-  const remaining = round2(inv.totalAmount - done.total);
-  const total = everything ? remaining : Math.min(Math.round(exact), remaining);
-  const tax = round2(lines.reduce((s, l) => s + l.taxAmt, 0));
-  return { lines, total, tax, taxable: round2(exact - tax), roundOff: round2(total - exact) };
+  // Per bill: a bill returned in full credits exactly what is left of it, and never more than that.
+  const used = bills.filter((b) => lines.some((l) => l.bill === b));
+  const amounts = used.map((b) => {
+    const remaining = round2(b.totalAmount - (done.byBill.get(b.id) ?? 0));
+    const everything = b.items.every((it) => (done.byItem.get(it.id)?.qty ?? 0) + (asked.get(it.id) ?? 0) >= it.quantity);
+    const exact = round2(lines.filter((l) => l.bill === b).reduce((s, l) => s + l.data.subtotal, 0));
+    return { bill: b, amount: everything ? remaining : Math.min(exact, remaining) };
+  });
+  const exact = round2(lines.reduce((s, l) => s + l.data.subtotal, 0));
+  // Rupees, like the bills.
+  const total = Math.round(round2(amounts.reduce((s, a) => s + a.amount, 0)));
+  const tax = round2(lines.reduce((s, l) => s + l.data.taxAmt, 0));
+  return { lines, used, amounts, total, tax, taxable: round2(exact - tax), roundOff: round2(total - exact) };
+}
+type Work = ReturnType<typeof work>;
+
+/** Loads the bills behind a return, one bill's or the outlet's, and works the credit out. */
+async function prepare(db: Prisma.TransactionClient, input: CreditNoteInput): Promise<Work> {
+  if ("invoiceId" in input) {
+    const bills = [await loadBill(db, input.invoiceId)];
+    return work(bills, await returnedSoFar(db, bills), input.items);
+  }
+  const { bills } = await outletBills(db, input.outletId);
+  if (bills.length === 0) throw new HttpError(409, "This outlet has no bill made in the app to return against");
+  const done = await returnedSoFar(db, bills);
+  return work(bills, done, pickLines(bills, done, input.items));
 }
 
-/** Where the credit goes: this bill first, then the outlet's oldest unpaid bills; the rest stays as outlet credit. */
-async function allocate(db: Prisma.TransactionClient, inv: Bill, total: number) {
+/**
+ * Where the credit goes: each bill the goods came from takes its own share first (in rupees), then the
+ * outlet's oldest unpaid bills; the rest stays as outlet credit.
+ */
+async function allocate(db: Prisma.TransactionClient, w: Work) {
+  const used = new Set(w.used.map((b) => b.id));
   const others = await db.invoice.findMany({
-    where: { outletId: inv.outletId, id: { not: inv.id }, balanceDue: { gt: 0 }, fulfilmentStatus: { not: "CANCELLED" } },
+    where: { outletId: w.used[0].outletId, id: { notIn: [...used] }, balanceDue: { gt: 0 }, fulfilmentStatus: { not: "CANCELLED" } },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
-  let left = total;
-  const parts: { id: string; number: string | null; applied: number; balanceDue: number; paidAmount: number }[] = [];
-  for (const b of [inv, ...others]) {
-    const applied = round2(Math.min(left, Math.max(0, b.balanceDue)));
-    if (applied <= 0) continue;
-    parts.push({ id: b.id, number: b.invoiceNumber, applied, balanceDue: round2(b.balanceDue - applied), paidAmount: b.paidAmount });
+  const open = [...w.used, ...others].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
+  const owed = round2(open.reduce((s, b) => s + Math.max(0, b.balanceDue), 0));
+  const taken = new Map<string, number>();
+  let left = w.total;
+  const take = (b: { id: string; balanceDue: number }, most: number) => {
+    const applied = round2(Math.min(left, most, Math.max(0, b.balanceDue) - (taken.get(b.id) ?? 0)));
+    if (applied <= 0) return;
+    taken.set(b.id, round2((taken.get(b.id) ?? 0) + applied));
     left = round2(left - applied);
-  }
-  return { parts, creditBalance: left };
+  };
+  for (const a of w.amounts) take(a.bill, Math.round(a.amount));
+  for (const b of open) take(b, left);
+  const parts = open.filter((b) => taken.has(b.id)).map((b) => ({ id: b.id, number: b.invoiceNumber, applied: taken.get(b.id)!, balanceDue: round2(b.balanceDue - taken.get(b.id)!), paidAmount: b.paidAmount }));
+  return { parts, owed, creditBalance: left };
 }
 
 async function nextSeq(db: Prisma.TransactionClient) {
@@ -108,7 +186,7 @@ async function nextSeq(db: Prisma.TransactionClient) {
 export async function returnable(invoiceId: string): Promise<ReturnableDTO> {
   await requireCreditNotes();
   const inv = await loadBill(prisma, invoiceId);
-  const done = await returnedSoFar(prisma, inv.id);
+  const done = await returnedSoFar(prisma, [inv]);
   return {
     invoiceId: inv.id, invoiceNumber: inv.invoiceNumber!, outletName: inv.outlet.name, totalAmount: inv.totalAmount, balanceDue: inv.balanceDue,
     existing: done.numbers,
@@ -116,17 +194,49 @@ export async function returnable(invoiceId: string): Promise<ReturnableDTO> {
   };
 }
 
+/** Every product on the outlet's bills, with what can still be returned of it, in product order. */
+export async function outletReturnable(outletId: string): Promise<OutletReturnableDTO> {
+  await requireCreditNotes();
+  const outlet = await prisma.outlet.findUnique({ where: { id: outletId }, select: { id: true, name: true } });
+  if (!outlet) throw new HttpError(404, "Outlet not found");
+  const [{ bills, skipped }, owed] = await Promise.all([
+    outletBills(prisma, outletId),
+    prisma.invoice.aggregate({ where: { outletId, balanceDue: { gt: 0 }, fulfilmentStatus: { not: "CANCELLED" } }, _sum: { balanceDue: true } }),
+  ]);
+  const done = await returnedSoFar(prisma, bills);
+  const products = new Map<string, { code: number; billIds: Set<string>; row: OutletReturnableDTO["products"][number] }>();
+  for (const b of bills) {
+    for (const it of b.items) {
+      const x = products.get(it.productId) ?? { code: it.product.productCode, billIds: new Set<string>(), row: { productId: it.productId, name: it.product.name, quantity: 0, returned: 0, bills: 0, minPrice: it.unitPrice, maxPrice: it.unitPrice } };
+      x.billIds.add(b.id);
+      x.row.quantity += it.quantity;
+      x.row.returned += done.byItem.get(it.id)?.qty ?? 0;
+      x.row.bills = x.billIds.size;
+      x.row.minPrice = Math.min(x.row.minPrice, it.unitPrice);
+      x.row.maxPrice = Math.max(x.row.maxPrice, it.unitPrice);
+      products.set(it.productId, x);
+    }
+  }
+  return {
+    outletId, outletName: outlet.name, balanceDue: round2(owed._sum.balanceDue ?? 0), bills: bills.length, skipped,
+    products: [...products.values()].sort((a, b) => a.code - b.code).map((x) => x.row),
+  };
+}
+
 /** What a return would do, without saving anything. */
 export async function previewCreditNote(input: CreditNoteInput): Promise<CreditPreviewDTO> {
   await requireCreditNotes();
-  const inv = await loadBill(prisma, input.invoiceId);
-  const w = await work(prisma, inv, input.items);
-  const a = await allocate(prisma, inv, w.total);
-  const own = a.parts.find((p) => p.id === inv.id);
+  const w = await prepare(prisma, input);
+  const a = await allocate(prisma, w);
+  // For one bill, that bill's balance; across bills, what the outlet owes on all its open bills.
+  const one = "invoiceId" in input ? w.used[0] : null;
+  const own = one && a.parts.find((p) => p.id === one.id);
   return {
     number: `${CREDIT_PREFIX}-${await nextSeq(prisma)}`, total: w.total, taxable: w.taxable, tax: w.tax, roundOff: w.roundOff,
-    balanceBefore: inv.balanceDue, balanceAfter: own ? own.balanceDue : inv.balanceDue,
-    others: a.parts.filter((p) => p.id !== inv.id).map((p) => ({ invoiceNumber: p.number ?? "Unbilled order", applied: p.applied })),
+    lines: w.lines.map((l) => ({ invoiceNumber: l.bill.invoiceNumber!, name: l.name, quantity: l.data.quantity, unitPrice: l.data.unitPrice, amount: l.data.subtotal })),
+    balanceBefore: one ? one.balanceDue : a.owed,
+    balanceAfter: one ? (own ? own.balanceDue : one.balanceDue) : round2(a.owed - (w.total - a.creditBalance)),
+    others: a.parts.filter((p) => p.id !== one?.id).map((p) => ({ invoiceNumber: p.number ?? "Unbilled order", applied: p.applied })),
     creditBalance: a.creditBalance,
   };
 }
@@ -136,14 +246,16 @@ export async function createCreditNote(input: CreditNoteInput, user: AuthUser): 
     await requireCreditNotes(tx);
     // One credit note at a time: numbering, quantities left and balances all depend on it.
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('credit_series'))`;
-    await lockInvoice(tx, input.invoiceId);
-    const inv = await loadBill(tx, input.invoiceId);
+    const outletId = "invoiceId" in input ? (await lockInvoice(tx, input.invoiceId)).outletId : input.outletId;
     // Same lock as balance corrections and cheque bounces.
-    await tx.$queryRaw`SELECT "id" FROM "Outlet" WHERE "id" = ${inv.outletId} FOR UPDATE`;
-    await tx.$queryRaw`SELECT "id" FROM "Invoice" WHERE "outletId" = ${inv.outletId} AND "fulfilmentStatus" <> 'CANCELLED' FOR UPDATE`;
-    const w = await work(tx, inv, input.items);
-    if (w.total <= 0) throw new HttpError(400, "Nothing left to credit on this bill");
-    const a = await allocate(tx, inv, w.total);
+    await tx.$queryRaw`SELECT "id" FROM "Outlet" WHERE "id" = ${outletId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT "id" FROM "Invoice" WHERE "outletId" = ${outletId} AND "fulfilmentStatus" <> 'CANCELLED' FOR UPDATE`;
+    // Read only now, with every bill locked, so nothing can be cancelled or credited in between.
+    const w = await prepare(tx, input);
+    if (w.total <= 0) throw new HttpError(400, "Nothing left to credit");
+    const a = await allocate(tx, w);
+    // The note hangs on the newest bill it takes from; each line knows its own bill.
+    const inv = w.used[0];
     const seq = await nextSeq(tx);
     const number = `${CREDIT_PREFIX}-${seq}`;
 
@@ -173,15 +285,17 @@ export async function createCreditNote(input: CreditNoteInput, user: AuthUser): 
         totalAmount: w.total, appliedAmount: round2(w.total - a.creditBalance), creditBalance: a.creditBalance,
         placeOfSupply: inv.placeOfSupply, buyerGstin: (inv.outlet.gstNumber ?? "").trim().toUpperCase() || null,
         createdById: user.id, createdByName: user.name,
-        items: { create: w.lines.map(({ name: _name, ...line }) => line) },
+        items: { create: w.lines.map((l) => l.data) },
       },
     });
 
     if (input.restock) {
-      for (const l of w.lines) {
-        await tx.product.update({ where: { id: l.productId }, data: { stockQty: { increment: l.quantity } } });
-        await tx.stockMovement.create({ data: { productId: l.productId, change: l.quantity, type: "ADJUST", reason: `Sales return ${number} (${inv.invoiceNumber})`, invoiceId: inv.id, staffId: user.id } });
-      }
+      const back = new Map<string, number>();
+      for (const l of w.lines) back.set(l.data.productId, (back.get(l.data.productId) ?? 0) + l.data.quantity);
+      for (const [id, quantity] of back) await tx.product.update({ where: { id }, data: { stockQty: { increment: quantity } } });
+      await tx.stockMovement.createMany({
+        data: w.lines.map((l) => ({ productId: l.data.productId, change: l.data.quantity, type: "ADJUST" as const, reason: `Sales return ${number} (${l.bill.invoiceNumber})`, invoiceId: l.bill.id, staffId: user.id })),
+      });
     }
     return note.id;
   }, { timeout: TRANSACTION_TIMEOUT_MS });
@@ -196,10 +310,18 @@ export async function listCreditNotes(id?: string): Promise<CreditNoteDTO[]> {
     take: 500,
     include: { invoice: { select: { invoiceNumber: true } }, outlet: { select: { name: true } }, items: { include: { product: { select: { name: true } } } } },
   });
+  const byItem = await billsByItem(rows.flatMap((n) => n.items.map((i) => i.invoiceItemId)));
+  // The same product taken from several bills reads as one.
+  const summary = (items: (typeof rows)[number]["items"]) => {
+    const qty = new Map<string, number>();
+    for (const i of items) qty.set(i.product.name, (qty.get(i.product.name) ?? 0) + i.quantity);
+    return [...qty].map(([name, q]) => `${q} × ${name}`).join(", ");
+  };
   return rows.map((n) => ({
-    id: n.id, number: n.number, noteDate: n.noteDate.toISOString(), invoiceId: n.invoiceId, invoiceNumber: n.invoice.invoiceNumber ?? "",
+    id: n.id, number: n.number, noteDate: n.noteDate.toISOString(), invoiceId: n.invoiceId,
+    invoiceNumber: billsOf(n.items, byItem).map((b) => b.invoiceNumber).join(", ") || (n.invoice.invoiceNumber ?? ""),
     outletName: n.outlet.name, gstin: n.buyerGstin, reason: n.reason, restocked: n.restocked, totalAmount: n.totalAmount, creditBalance: n.creditBalance,
-    summary: n.items.map((i) => `${i.quantity} × ${i.product.name}`).join(", "),
+    summary: summary(n.items),
     irnStatus: n.irnStatus, irn: n.irn, irnError: n.irnError, irnTest: n.irnTest,
   }));
 }
@@ -207,7 +329,9 @@ export async function listCreditNotes(id?: string): Promise<CreditNoteDTO[]> {
 /** Refuses to cancel or reverse a bill that has a credit note against it. */
 export async function assertNoCreditNotes(db: Prisma.TransactionClient, invoiceId: string) {
   if (!(await creditNotesReady(db))) return;
-  const n = await db.creditNote.findFirst({ where: { invoiceId }, select: { number: true } });
+  // A note over several bills hangs on one of them, so the lines are checked as well.
+  const items = await db.invoiceItem.findMany({ where: { invoiceId }, select: { id: true } });
+  const n = await db.creditNote.findFirst({ where: { OR: [{ invoiceId }, { items: { some: { invoiceItemId: { in: items.map((i) => i.id) } } } }] }, select: { number: true } });
   if (n) throw new HttpError(409, `Credit note ${n.number} is made against this bill, so it can't be cancelled or corrected`);
 }
 

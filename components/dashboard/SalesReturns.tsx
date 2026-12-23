@@ -2,11 +2,11 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Download, Loader2, Printer } from "lucide-react";
-import type { CreditNoteDTO, CreditPreviewDTO, ReturnableDTO } from "@/lib/types";
+import type { CreditNoteDTO, CreditNoteInput, CreditPreviewDTO, OutletReturnableDTO, ReturnableDTO } from "@/lib/types";
 import { formatMoney } from "@/lib/money";
 import { api } from "./api-client";
 import { Alert, EmptyState, formatDate, Skeleton } from "./ui";
-import { Chip, PageHead } from "./billing-ui";
+import { Chip, PageHead, Segmented } from "./billing-ui";
 import { billKey } from "@/lib/bill-search";
 import { useOrderSearch } from "./useOrderSearch";
 import type { DashboardData } from "./Dashboard";
@@ -14,11 +14,28 @@ import type { DashboardData } from "./Dashboard";
 const REASONS = ["Damaged", "Expired", "Wrong item", "Unsold"] as const;
 const message = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong");
 
-/** Billing mode → Returns: pick a bill, say what came back, check the new balance, make the credit note. */
+/** One product with its − / + and typed quantity, never past what is left. */
+function QtyRow({ name, detail, value, left, onChange }: { name: string; detail: string; value: number; left: number; onChange: (v: number) => void }) {
+  return (
+    <div className="card space-y-2 p-4">
+      <div><b>{name}</b><div className="text-xs text-muted-foreground">{detail}</div></div>
+      <div className="flex items-center gap-2">
+        <button type="button" className="btn btn-secondary h-11 w-11 text-lg" aria-label={`Return one less ${name}`} disabled={value <= 0} onClick={() => onChange(value - 1)}>−</button>
+        <input className="input w-24 text-center" inputMode="numeric" aria-label={`Quantity of ${name} returned`} value={value || ""} placeholder="0" disabled={left === 0} onChange={(e) => onChange(Number(e.target.value))} />
+        <button type="button" className="btn btn-secondary h-11 w-11 text-lg" aria-label={`Return one more ${name}`} disabled={value >= left} onClick={() => onChange(value + 1)}>+</button>
+        <span className="ml-auto text-xs text-muted-foreground">of {left}</span>
+      </div>
+    </div>
+  );
+}
+
+/** Billing mode → Returns: pick a bill, or a shop to return across its bills, say what came back, check the new balance, make the credit note. */
 export default function SalesReturns({ data, onSaved }: { data: DashboardData; onSaved: () => Promise<void> }) {
   const [notes, setNotes] = useState<CreditNoteDTO[] | null>(null);
   const [search, setSearch] = useState("");
+  const [from, setFrom] = useState<"bill" | "shop">("bill");
   const [bill, setBill] = useState<ReturnableDTO | null>(null);
+  const [shop, setShop] = useState<OutletReturnableDTO | null>(null);
   const [qty, setQty] = useState<Record<string, number>>({});
   const [reason, setReason] = useState<string>(REASONS[0]);
   const [restock, setRestock] = useState(true);
@@ -46,9 +63,16 @@ export default function SalesReturns({ data, onSaved }: { data: DashboardData; o
       .slice(0, q ? 20 : 5);
   }, [searchable, search]);
 
-  const reset = () => { setBill(null); setPreview(null); setMade(null); setQty({}); setReason(REASONS[0]); setRestock(true); setErr(null); setSearch(""); };
-  const items = () => Object.entries(qty).filter(([, q]) => q > 0).map(([invoiceItemId, quantity]) => ({ invoiceItemId, quantity }));
-  const input = () => ({ invoiceId: bill!.invoiceId, items: items(), reason, restock });
+  const shops = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return q ? data.outlets.filter((o) => o.name.toLowerCase().includes(q)).slice(0, 20) : [];
+  }, [data.outlets, search]);
+
+  const reset = () => { setBill(null); setShop(null); setPreview(null); setMade(null); setQty({}); setReason(REASONS[0]); setRestock(true); setErr(null); setSearch(""); };
+  const picked = Object.entries(qty).filter(([, q]) => q > 0);
+  const input = (): CreditNoteInput => shop
+    ? { outletId: shop.outletId, items: picked.map(([productId, quantity]) => ({ productId, quantity })), reason, restock }
+    : { invoiceId: bill!.invoiceId, items: picked.map(([invoiceItemId, quantity]) => ({ invoiceItemId, quantity })), reason, restock };
   const set = (id: string, v: number, max: number) => setQty((c) => ({ ...c, [id]: Math.max(0, Math.min(max, Math.floor(v) || 0)) }));
 
   const row = (n: CreditNoteDTO) => (
@@ -92,7 +116,7 @@ export default function SalesReturns({ data, onSaved }: { data: DashboardData; o
           <div className="card">{row(made)}</div>
           <button type="button" className="btn btn-secondary h-11 w-full" onClick={reset}>Done</button>
         </div>
-      ) : bill && preview ? (
+      ) : (bill || shop) && preview ? (
         <div className="space-y-3">
           <div className="card space-y-2 p-5 text-sm">
             <h3 className="text-lg font-semibold">{preview.number} · check and confirm</h3>
@@ -101,10 +125,21 @@ export default function SalesReturns({ data, onSaved }: { data: DashboardData; o
             ))}
             <div className="flex justify-between gap-3 text-base font-bold"><span>Credit note total</span><span className="tabular-nums">{formatMoney(preview.total)}</span></div>
           </div>
+          {shop && (
+            <div className="card space-y-2 p-5 text-sm">
+              <h4 className="font-semibold">Taken from these bills</h4>
+              {preview.lines.map((l, i) => (
+                <div key={i} className="flex justify-between gap-3">
+                  <span className="min-w-0"><span className="block font-mono font-bold">{l.invoiceNumber}</span><span className="block break-words text-xs text-muted-foreground">{l.quantity} × {l.name} at {formatMoney(l.unitPrice)}</span></span>
+                  <span className="shrink-0 tabular-nums">{formatMoney(l.amount)}</span>
+                </div>
+              ))}
+            </div>
+          )}
           <div className="card space-y-2 p-5 text-sm">
-            <div className="flex justify-between gap-3"><span className="text-muted-foreground">{bill.invoiceNumber} balance now</span><span className="tabular-nums">{formatMoney(preview.balanceBefore)}</span></div>
+            <div className="flex justify-between gap-3"><span className="text-muted-foreground">{bill ? `${bill.invoiceNumber} balance now` : "Open bills now"}</span><span className="tabular-nums">{formatMoney(preview.balanceBefore)}</span></div>
             <div className="flex justify-between gap-3 font-bold"><span>Balance after</span><span className="tabular-nums">{formatMoney(preview.balanceAfter)}</span></div>
-            {preview.others.map((o, i) => <div key={i} className="flex justify-between gap-3"><span className="text-muted-foreground">Also off {o.invoiceNumber}</span><span className="tabular-nums">{formatMoney(o.applied)}</span></div>)}
+            {preview.others.map((o, i) => <div key={i} className="flex justify-between gap-3"><span className="text-muted-foreground">{bill ? "Also off" : "Off"} {o.invoiceNumber}</span><span className="tabular-nums">{formatMoney(o.applied)}</span></div>)}
             {preview.creditBalance > 0 && <div className="flex justify-between gap-3"><span className="text-muted-foreground">Left as outlet credit</span><span className="tabular-nums">{formatMoney(preview.creditBalance)}</span></div>}
             <p className="text-xs text-muted-foreground">{restock ? "The returned units go back into stock." : "Stock is not changed."} A credit note can&apos;t be deleted once made.</p>
           </div>
@@ -116,25 +151,26 @@ export default function SalesReturns({ data, onSaved }: { data: DashboardData; o
             })}>{busy && <Loader2 className="h-4 w-4 animate-spin" />} Create credit note</button>
           </div>
         </div>
-      ) : bill ? (
+      ) : bill || shop ? (
         <div className="space-y-3">
-          <button type="button" className="btn btn-secondary h-10 text-xs" onClick={reset}><ArrowLeft className="h-4 w-4" /> Other bill</button>
-          <div className="text-sm"><b>{bill.invoiceNumber} · {bill.outletName}</b><div className="text-xs text-muted-foreground">Bill {formatMoney(bill.totalAmount)} · owes {formatMoney(bill.balanceDue)}{bill.existing.length ? ` · already returned on ${bill.existing.join(", ")}` : ""}</div></div>
-          {bill.items.map((i) => {
-            const left = i.quantity - i.returned;
-            const v = qty[i.invoiceItemId] ?? 0;
-            return (
-              <div key={i.invoiceItemId} className="card space-y-2 p-4">
-                <div><b>{i.name}</b><div className="text-xs text-muted-foreground">Sold {i.quantity} at {formatMoney(i.unitPrice)} · GST {i.gstRate}%{i.returned ? ` · ${i.returned} already returned` : ""}</div></div>
-                <div className="flex items-center gap-2">
-                  <button type="button" className="btn btn-secondary h-11 w-11 text-lg" aria-label={`Return one less ${i.name}`} disabled={v <= 0} onClick={() => set(i.invoiceItemId, v - 1, left)}>−</button>
-                  <input className="input w-24 text-center" inputMode="numeric" aria-label={`Quantity of ${i.name} returned`} value={v || ""} placeholder="0" disabled={left === 0} onChange={(e) => set(i.invoiceItemId, Number(e.target.value), left)} />
-                  <button type="button" className="btn btn-secondary h-11 w-11 text-lg" aria-label={`Return one more ${i.name}`} disabled={v >= left} onClick={() => set(i.invoiceItemId, v + 1, left)}>+</button>
-                  <span className="ml-auto text-xs text-muted-foreground">of {left}</span>
-                </div>
-              </div>
-            );
-          })}
+          <button type="button" className="btn btn-secondary h-10 text-xs" onClick={reset}><ArrowLeft className="h-4 w-4" /> {bill ? "Other bill" : "Other shop"}</button>
+          {bill && <div className="text-sm"><b>{bill.invoiceNumber} · {bill.outletName}</b><div className="text-xs text-muted-foreground">Bill {formatMoney(bill.totalAmount)} · owes {formatMoney(bill.balanceDue)}{bill.existing.length ? ` · already returned on ${bill.existing.join(", ")}` : ""}</div></div>}
+          {shop && (
+            <div className="text-sm">
+              <b>{shop.outletName}</b>
+              <div className="text-xs text-muted-foreground">{shop.bills} bill{shop.bills === 1 ? "" : "s"} · owes {formatMoney(shop.balanceDue)} on open bills</div>
+              <div className="text-xs text-muted-foreground">Credited at the price billed, newest bill first.{shop.skipped ? ` ${shop.skipped} other bill${shop.skipped === 1 ? " is" : "s are"} not counted (made outside the app or for another state).` : ""}</div>
+            </div>
+          )}
+          {bill?.items.map((i) => (
+            <QtyRow key={i.invoiceItemId} name={i.name} value={qty[i.invoiceItemId] ?? 0} left={i.quantity - i.returned} onChange={(v) => set(i.invoiceItemId, v, i.quantity - i.returned)}
+              detail={`Sold ${i.quantity} at ${formatMoney(i.unitPrice)} · GST ${i.gstRate}%${i.returned ? ` · ${i.returned} already returned` : ""}`} />
+          ))}
+          {shop?.products.map((p) => (
+            <QtyRow key={p.productId} name={p.name} value={qty[p.productId] ?? 0} left={p.quantity - p.returned} onChange={(v) => set(p.productId, v, p.quantity - p.returned)}
+              detail={`Sold ${p.quantity} on ${p.bills} bill${p.bills === 1 ? "" : "s"} at ${formatMoney(p.minPrice)}${p.maxPrice > p.minPrice ? ` to ${formatMoney(p.maxPrice)}` : ""}${p.returned ? ` · ${p.returned} already returned` : ""}`} />
+          ))}
+          {shop && shop.products.length === 0 ? <EmptyState>No bill made in the app for this shop yet.</EmptyState> : <>
           <div className="card space-y-3 p-4">
             <div className="text-xs text-muted-foreground">Reason</div>
             <div className="flex flex-wrap gap-2" role="group" aria-label="Reason">
@@ -142,15 +178,28 @@ export default function SalesReturns({ data, onSaved }: { data: DashboardData; o
             </div>
             <label className="flex min-h-[44px] items-center justify-between gap-3 text-sm">Put these back into stock<input type="checkbox" role="switch" checked={restock} onChange={(e) => setRestock(e.target.checked)} /></label>
           </div>
-          <button type="button" className="btn btn-primary h-11 w-full" disabled={busy || items().length === 0} onClick={() => void run(async () => { setPreview(await api.previewCreditNote(input())); })}>
+          <button type="button" className="btn btn-primary h-11 w-full" disabled={busy || picked.length === 0} onClick={() => void run(async () => { setPreview(await api.previewCreditNote(input())); })}>
             {busy && <Loader2 className="h-4 w-4 animate-spin" />} Review credit
           </button>
+          </>}
         </div>
       ) : (
         <>
           <div className="card space-y-3 p-4">
-            <label className="label" htmlFor="ret-find">Find the bill to return against</label>
-            <input id="ret-find" className="input" placeholder="Invoice number or outlet name" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <Segmented label="Return against" value={from} options={[{ id: "bill", label: "One bill" }, { id: "shop", label: "All bills of a shop" }]} onChange={(v) => { setFrom(v); setSearch(""); setErr(null); }} />
+            <label className="label" htmlFor="ret-find">{from === "bill" ? "Find the bill to return against" : "Find the shop"}</label>
+            <input id="ret-find" className="input" placeholder={from === "bill" ? "Invoice number or outlet name" : "Outlet name"} value={search} onChange={(e) => setSearch(e.target.value)} />
+            {from === "shop" ? (
+            <div className="divide-y divide-border">
+              {shops.map((o) => (
+                <button key={o.id} type="button" disabled={busy} className="focus-ring flex min-h-[52px] w-full items-center justify-between gap-3 py-2 text-left text-sm" onClick={() => void run(async () => { setShop(await api.outletReturnable(o.id)); })}>
+                  <span className="min-w-0 break-words font-semibold">{o.name}</span>
+                  {o.routeName && <span className="shrink-0 text-[11px] text-muted-foreground">{o.routeName}</span>}
+                </button>
+              ))}
+              {shops.length === 0 && <EmptyState>{search.trim() ? "No outlet with that name." : "Type the shop's name to see everything it bought."}</EmptyState>}
+            </div>
+            ) : (
             <div className="divide-y divide-border">
               {bills.map((o) => (
                 <button key={o.id} type="button" disabled={busy} className="focus-ring flex min-h-[52px] w-full items-center justify-between gap-3 py-2 text-left text-sm" onClick={() => void run(async () => { setBill(await api.returnable(o.id)); })}>
@@ -161,6 +210,7 @@ export default function SalesReturns({ data, onSaved }: { data: DashboardData; o
               {searchFailed && <Alert kind="warning">Could not check older bills. Only the latest orders were searched.</Alert>}
               {bills.length === 0 && <EmptyState>{searching ? "Searching older bills…" : "No bill found. Only bills made in the app can be returned against."}</EmptyState>}
             </div>
+            )}
           </div>
           <div className="card divide-y divide-border">
             <h3 className="px-4 py-3 text-lg font-semibold">Credit notes</h3>

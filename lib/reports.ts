@@ -1,6 +1,6 @@
 import { prisma } from "./prisma";
 import { adjustmentRows } from "./ledger-rows";
-import { creditNotesReady } from "./credit-ready";
+import { billsByItem, billsOf, creditNotesReady } from "./credit-ready";
 import { DAYS_CRITICAL_THRESHOLD, daysOutstanding, round2 } from "./money";
 import type {
   LedgerEntry,
@@ -103,8 +103,9 @@ export async function buildReports(range: ReportsRange = {}): Promise<ReportsRes
     ]);
 
   const credits = (await creditNotesReady())
-    ? await prisma.creditNote.findMany({ select: { outletId: true, number: true, noteDate: true, totalAmount: true, appliedAmount: true, invoice: { select: { invoiceNumber: true } } } })
+    ? await prisma.creditNote.findMany({ select: { outletId: true, number: true, noteDate: true, totalAmount: true, appliedAmount: true, items: { select: { invoiceItemId: true } } } })
     : [];
+  const creditedBills = await billsByItem(credits.flatMap((c) => c.items.map((i) => i.invoiceItemId)));
   const creditsByOutlet = new Map<string, typeof credits>();
   for (const c of credits) creditsByOutlet.set(c.outletId, [...(creditsByOutlet.get(c.outletId) ?? []), c]);
 
@@ -142,7 +143,7 @@ export async function buildReports(range: ReportsRange = {}): Promise<ReportsRes
         date: c.noteDate.toISOString(),
         type: "CREDIT_NOTE" as const,
         reference: c.number,
-        description: `Credit note against ${c.invoice.invoiceNumber ?? "bill"}${c.appliedAmount < c.totalAmount ? ` (total ${c.totalAmount})` : ""}`,
+        description: `Credit note against ${billsOf(c.items, creditedBills).map((b) => b.invoiceNumber).join(", ") || "bill"}${c.appliedAmount < c.totalAmount ? ` (total ${c.totalAmount})` : ""}`,
         debit: 0,
         credit: c.appliedAmount,
       })),

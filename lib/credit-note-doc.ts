@@ -5,6 +5,7 @@ import { SELLER } from "@/lib/seller";
 import { round2 } from "@/lib/money";
 import { splitTax, STATES } from "@/lib/gst";
 import { requireCreditNotes } from "@/lib/credit-notes";
+import { billsByItem, billsOf, type CreditedBill } from "@/lib/credit-ready";
 import { A5, PdfPage, buildPdf, fit } from "@/lib/pdf";
 import { LOGO_PNG_BASE64 } from "@/lib/logo-data";
 import { pngToGray } from "@/lib/png";
@@ -15,6 +16,11 @@ import { esc, printDocument } from "@/lib/invoice-print";
 
 const PER_PAGE = 20;
 
+interface Item { n: number; name: string; hsn: string; qty: number; rate: number; gst: number; amt: number }
+/** A product line, or the heading of the bill the lines under it came from (only when there are several bills). */
+type Row = Item | { bill: string };
+const billLabel = (b: Pick<CreditedBill, "invoiceNumber" | "billedAt" | "createdAt">) => `${b.invoiceNumber} dated ${ist(b.billedAt ?? b.createdAt, false)}`;
+
 async function loadNote(id: string) {
   await requireCreditNotes();
   const n = await prisma.creditNote.findUnique({
@@ -22,11 +28,18 @@ async function loadNote(id: string) {
     include: { invoice: true, outlet: true, items: { include: { product: true }, orderBy: { id: "asc" } } },
   });
   if (!n) throw new HttpError(404, "Credit note not found");
-  const rows = n.items.map((it, i) => {
+  const byItem = await billsByItem(n.items.map((i) => i.invoiceItemId));
+  const bills = billsOf(n.items, byItem);
+  const several = bills.length > 1;
+  const ordered = several ? bills.flatMap((b) => n.items.filter((it) => byItem.get(it.invoiceItemId)?.id === b.id)) : n.items;
+  const items = ordered.map((it, i): Item => {
     const amt = round2(it.subtotal - it.taxAmt);
     return { n: i + 1, name: it.product.name, hsn: it.hsnCode ?? "", qty: it.quantity, rate: amt / it.quantity, gst: it.gstRate, amt };
   });
-  const taxable = round2(rows.reduce((s, r) => s + r.amt, 0));
+  const rows: Row[] = several
+    ? bills.flatMap((b): Row[] => [{ bill: billLabel(b) }, ...items.filter((_, i) => byItem.get(ordered[i].invoiceItemId)?.id === b.id)])
+    : items;
+  const taxable = round2(items.reduce((s, r) => s + r.amt, 0));
   const tax = round2(n.items.reduce((s, i) => s + i.taxAmt, 0));
   const sp = splitTax(tax, n.placeOfSupply);
   const totals: [string, string][] = [["SUB TOTAL", inr2(taxable)], ...(sp.igst ? [["IGST AMT", inr2(sp.igst)] as [string, string]] : [["SGST AMT", inr2(sp.sgst)], ["CGST AMT", inr2(sp.cgst)]] as [string, string][]), ["ROUND OFF", inr2(round2(n.totalAmount - taxable - tax))]];
@@ -35,13 +48,22 @@ async function loadNote(id: string) {
     n, rows, totals,
     address: [o.address, [o.city, o.pincode].filter(Boolean).join(" ")].filter(Boolean).join(", "),
     pos: `${n.placeOfSupply} - ${STATES.find((s) => s.code === n.placeOfSupply)?.name ?? ""}`,
-    against: `${n.invoice.invoiceNumber} dated ${ist(n.invoice.billedAt ?? n.invoice.createdAt, false)}`,
+    against: several ? `${bills.length} invoices, listed below` : billLabel(bills[0] ?? n.invoice),
     qr: n.irn && !n.irnTest ? qrFromGsp(n.qrImage) : null,
   };
 }
 type Note = Awaited<ReturnType<typeof loadNote>>;
 
-const chunks = <T,>(xs: T[]) => Array.from({ length: Math.max(1, Math.ceil(xs.length / PER_PAGE)) }, (_, i) => xs.slice(i * PER_PAGE, (i + 1) * PER_PAGE));
+/** Rows split into pages; a bill's heading never sits alone at the foot of one. */
+function chunks(rows: Row[]): Row[][] {
+  const pages: Row[][] = [[]];
+  rows.forEach((r, i) => {
+    const page = pages[pages.length - 1];
+    if (page.length === PER_PAGE || ("bill" in r && page.length === PER_PAGE - 1 && i < rows.length - 1)) pages.push([r]);
+    else page.push(r);
+  });
+  return pages;
+}
 
 function pdfPages(v: Note): PdfPage[] {
   const M = 28, R = A5.w - M;
@@ -75,6 +97,7 @@ function pdfPages(v: Note): PdfPage[] {
     pg.line(M, 187, R, 187, 1.2);
     rows.forEach((r, i) => {
       const y = 199 + i * 13;
+      if ("bill" in r) { pg.text(M, y, `INVOICE ${r.bill}`, 7, { bold: true }); return; }
       pg.text(M, y, String(r.n), 7, { gray: true });
       pg.text(M + 14, y, fit(r.name, 7.5, 130, true), 7.5, { bold: true });
       pg.text(M + 150, y, r.hsn, 7);
@@ -122,7 +145,7 @@ export async function creditNotePrintHtml(id: string): Promise<string> {
 <div style="background:#f0f0f0;padding:7px 8px;margin-top:6px"><b>Date:</b> ${ist(v.n.noteDate, false)} &nbsp; <b>Against invoice:</b> ${esc(v.against)}<br><b>Place of supply:</b> ${esc(v.pos)}</div>
 <div style="margin:8px 0"><div class="lbl">CUSTOMER</div><b style="font-size:10.5px">${esc(v.n.outlet.name)}</b><br>${esc(v.address)}<br>${v.n.buyerGstin ? `<b>GSTIN: ${esc(v.n.buyerGstin)}</b> &nbsp; ` : ""}<b>Reason:</b> ${esc(v.n.reason)}</div>
 <div style="${grid};font-weight:700;font-size:7px;border-top:2px solid #000;border-bottom:2px solid #000;padding:4px 0">${cell("#", false)}${cell("DESCRIPTION", false)}${cell("HSN", false)}${cell("QTY")}${cell("RATE")}${cell("GST%")}${cell("AMOUNT")}</div>
-<div style="flex:1;min-height:0">${rows.map((r) => `<div style="${grid};padding:3px 0;border-bottom:1px solid #bbb">${cell(String(r.n), false)}${cell(`<b>${esc(r.name)}</b>`, false)}${cell(esc(r.hsn), false)}${cell(String(r.qty))}${cell(inr2(r.rate))}${cell(String(r.gst))}${cell(inr2(r.amt))}</div>`).join("")}</div>
+<div style="flex:1;min-height:0">${rows.map((r) => "bill" in r ? `<div style="padding:4px 0 2px;border-bottom:1px solid #bbb"><b>INVOICE ${esc(r.bill)}</b></div>` : `<div style="${grid};padding:3px 0;border-bottom:1px solid #bbb">${cell(String(r.n), false)}${cell(`<b>${esc(r.name)}</b>`, false)}${cell(esc(r.hsn), false)}${cell(String(r.qty))}${cell(inr2(r.rate))}${cell(String(r.gst))}${cell(inr2(r.amt))}</div>`).join("")}</div>
 ${p < parts.length - 1 ? `<div class="lbl" style="text-align:right">CONTINUED</div>` : `<div style="border-top:3px solid #000;padding-top:6px;display:flex;justify-content:space-between;gap:14px">
 <div style="flex:1;min-width:0"><div class="lbl">AMOUNT IN WORDS</div><b>${esc(rupeesInWords(v.n.totalAmount))}</b>${v.n.irn && !v.n.irnTest ? `<div style="margin-top:6px;word-break:break-all"><span class="lbl">IRN</span> <b>${esc(v.n.irn)}</b><br><span class="lbl">ACK NO</span> <b>${esc(v.n.ackNo ?? "")} ${esc(v.n.ackDate ?? "")}</b></div>` : ""}</div>
 ${v.qr ? `<img src="data:image/png;base64,${v.qr}" alt="E-invoice QR code" style="width:22mm;height:22mm;image-rendering:pixelated">` : ""}

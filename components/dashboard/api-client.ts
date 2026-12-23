@@ -11,6 +11,7 @@ import type {
   CreditNoteDTO,
   CreditNoteInput,
   CreditPreviewDTO,
+  OutletReturnableDTO,
   ReturnableDTO,
   AuthUser,
   BalanceAdjustmentDTO,
@@ -317,6 +318,7 @@ const printInvoices = (orderIds: string[]) =>
 export const api = {
   creditNotes: () => request<CreditNoteDTO[]>("/api/credit-notes"),
   returnable: (invoiceId: string) => request<ReturnableDTO>(`/api/credit-notes/returnable?invoiceId=${enc(invoiceId)}`),
+  outletReturnable: (outletId: string) => request<OutletReturnableDTO>(`/api/credit-notes/returnable?outletId=${enc(outletId)}`),
   previewCreditNote: (input: CreditNoteInput) => post<CreditPreviewDTO>("/api/credit-notes", { ...input, preview: true }),
   createCreditNote: (input: CreditNoteInput) => post<CreditNoteDTO>("/api/credit-notes", input),
   creditNotePdf: async (id: string) => { await downloadFile(`/api/credit-notes/${enc(id)}/pdf`, "credit-note.pdf"); },
