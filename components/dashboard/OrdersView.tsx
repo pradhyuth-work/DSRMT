@@ -81,7 +81,7 @@ export default function OrdersView({
   );
 
   const billQuery = billKey(billSearch);
-  const { orders: searchable, searching } = useOrderSearch(data.orders, billSearch);
+  const { orders: searchable, searching, failed: searchFailed } = useOrderSearch(data.orders, billSearch);
 
   const orders = useMemo(() => {
     // A bill-number search looks across every status — bill numbers only exist on
@@ -314,6 +314,7 @@ export default function OrdersView({
       </div>
 
       {message && <Alert kind={message.kind}>{message.text}</Alert>}
+      {searchFailed && <Alert kind="warning">Could not check older bills. Only the latest orders were searched.</Alert>}
 
       {agentGroups.length > 0 && (
         <div className="space-y-2">

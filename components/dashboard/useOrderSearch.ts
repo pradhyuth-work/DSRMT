@@ -8,9 +8,9 @@ import { api } from "./api-client";
  * The loaded orders plus, while something is typed, older matches fetched from the server. The app
  * only keeps the latest finished orders in memory, so a search over those alone misses old bills.
  */
-export function useOrderSearch(loaded: OrderDTO[], query: string): { orders: OrderDTO[]; searching: boolean } {
+export function useOrderSearch(loaded: OrderDTO[], query: string): { orders: OrderDTO[]; searching: boolean; failed: boolean } {
   const text = query.trim();
-  const [found, setFound] = useState<{ text: string; orders: OrderDTO[] }>({ text: "", orders: [] });
+  const [found, setFound] = useState<{ text: string; orders: OrderDTO[]; failed?: boolean }>({ text: "", orders: [] });
 
   useEffect(() => {
     if (text.length < 2) return;
@@ -18,8 +18,8 @@ export function useOrderSearch(loaded: OrderDTO[], query: string): { orders: Ord
     const timer = setTimeout(() => {
       api.findOrders(text)
         .then((orders) => { if (!stale) setFound({ text, orders }); })
-        // The loaded orders are still searched, so a failed lookup is not worth an error.
-        .catch(() => { if (!stale) setFound({ text, orders: [] }); });
+        // Said out loud: "no bill matches" would be wrong when older bills could not be checked.
+        .catch(() => { if (!stale) setFound({ text, orders: [], failed: true }); });
     }, 300);
     return () => { stale = true; clearTimeout(timer); };
     // `loaded` changes after every save, which refreshes older orders on screen too.
@@ -31,5 +31,5 @@ export function useOrderSearch(loaded: OrderDTO[], query: string): { orders: Ord
     return [...loaded, ...found.orders.filter((o) => !have.has(o.id))];
   }, [loaded, found, text]);
 
-  return { orders, searching: text.length >= 2 && found.text !== text };
+  return { orders, searching: text.length >= 2 && found.text !== text, failed: text.length >= 2 && found.text === text && !!found.failed };
 }

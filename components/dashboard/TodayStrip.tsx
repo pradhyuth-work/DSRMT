@@ -1,10 +1,10 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { AlarmClock, FileText, PackageX, Truck, type LucideIcon } from "lucide-react";
 import type { FulfilmentStatus } from "@/lib/types";
 import { DAYS_CRITICAL_THRESHOLD, formatMoney } from "@/lib/money";
-import { LOW_COVER_DAYS, overdue, runningOut, waiting } from "@/lib/today";
+import { LOW_COVER_DAYS, coverText, overdue, runningOut, waiting } from "@/lib/today";
 import type { DashboardData } from "./Dashboard";
 
 const waited = (days: number) => (days === 0 ? "all from today" : `oldest ${days} day${days === 1 ? "" : "s"}`);
@@ -28,6 +28,7 @@ export default function TodayStrip({
     }),
     [data],
   );
+  const [showLow, setShowLow] = useState(false);
   const first = t.low[0];
   const tiles: { key: string; icon: LucideIcon; label: string; value: string; sub: string; alert: boolean; go: () => void }[] = [
     { key: "bill", icon: FileText, label: "To bill", value: String(t.bill.count), sub: t.bill.count ? waited(t.bill.oldestDays) : "nothing waiting", alert: t.bill.oldestDays >= 2, go: () => onOrders("PENDING") },
@@ -37,12 +38,12 @@ export default function TodayStrip({
       icon: PackageX,
       label: "Running out",
       value: String(t.low.length),
-      sub: first ? `${first.name}: ${first.daysLeft === 0 ? "none left" : `${first.daysLeft} day${first.daysLeft === 1 ? "" : "s"} left`}` : `all last over ${LOW_COVER_DAYS} days`,
+      sub: first ? `${first.name}: ${coverText(first)}` : `all last over ${LOW_COVER_DAYS} days`,
       alert: t.low.length > 0,
-      go: () => onOpen("inventory"),
+      go: () => (t.low.length ? setShowLow((v) => !v) : onOpen("inventory")),
     },
     ...(t.late
-      ? [{ key: "late", icon: AlarmClock, label: `Due over ${DAYS_CRITICAL_THRESHOLD} days`, value: formatMoney(t.late.amount).replace(/\.\d+$/, ""), sub: `${t.late.count} outlet${t.late.count === 1 ? "" : "s"} to call`, alert: t.late.count > 0, go: () => onOpen("credit") }]
+      ? [{ key: "late", icon: AlarmClock, label: `Due over ${DAYS_CRITICAL_THRESHOLD} days`, value: formatMoney(t.late.amount).replace(/\.\d+$/, ""), sub: t.late.count ? `from ${t.late.count} outlet${t.late.count === 1 ? "" : "s"}` : "nothing late", alert: t.late.count > 0, go: () => onOpen("credit") }]
       : []),
   ];
 
@@ -55,6 +56,7 @@ export default function TodayStrip({
             key={key}
             type="button"
             onClick={go}
+            aria-expanded={key === "low" && t.low.length > 0 ? showLow : undefined}
             className={`focus-ring min-w-0 bg-card px-4 py-3 text-left transition hover:bg-secondary active:bg-secondary ${tiles.length % 2 && i === tiles.length - 1 ? "col-span-2 lg:col-span-1" : ""}`}
           >
             <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
@@ -66,6 +68,21 @@ export default function TodayStrip({
           </button>
         ))}
       </div>
+      {showLow && t.low.length > 0 && (
+        <div className="border-t border-border px-4 pb-3 pt-1">
+          <ul className="divide-y divide-border text-sm">
+            {t.low.map((r) => (
+              <li key={r.productId} className="flex items-center justify-between gap-3 py-2.5">
+                <span className="min-w-0 break-words font-medium">{r.name}</span>
+                <span className="shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+                  {r.stock.toLocaleString("en-IN")} in stock, {coverText(r)}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <button type="button" className="btn btn-secondary mt-2 h-10 text-sm" onClick={() => onOpen("inventory")}>Open Stock</button>
+        </div>
+      )}
     </section>
   );
 }

@@ -36,7 +36,7 @@ export default function SalesReturns({ data, onSaved }: { data: DashboardData; o
     setBusy(false);
   }
 
-  const { orders: searchable, searching } = useOrderSearch(data.orders, search);
+  const { orders: searchable, searching, failed: searchFailed } = useOrderSearch(data.orders, search);
   const bills = useMemo(() => {
     const q = search.trim().toLowerCase();
     return searchable
@@ -158,6 +158,7 @@ export default function SalesReturns({ data, onSaved }: { data: DashboardData; o
                   <span className="shrink-0 text-right"><span className="block font-bold tabular-nums">{formatMoney(o.totalAmount)}</span><span className="block text-[11px] text-muted-foreground">owes {formatMoney(o.balanceDue)}</span></span>
                 </button>
               ))}
+              {searchFailed && <Alert kind="warning">Could not check older bills. Only the latest orders were searched.</Alert>}
               {bills.length === 0 && <EmptyState>{searching ? "Searching older bills…" : "No bill found. Only bills made in the app can be returned against."}</EmptyState>}
             </div>
           </div>

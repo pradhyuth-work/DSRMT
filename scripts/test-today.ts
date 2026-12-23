@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import type { OrderDTO, OutletLedger, ProductDTO } from "../lib/types";
-import { overdue, runningOut, waiting } from "../lib/today";
+import { coverText, overdue, runningOut, waiting } from "../lib/today";
 
 const now = new Date("2026-12-23T12:00:00+05:30");
 const ago = (d: number) => new Date(now.getTime() - d * 86_400_000).toISOString();
@@ -22,6 +22,25 @@ assert.equal(runningOut([product("a", 100)], [order(2, "DISPATCHED", [["a", 100]
 assert.deepEqual(waiting([order(41, "PENDING", []), order(1, "PENDING", []), order(9, "BILLED", [])], "PENDING", now), { count: 2, oldestDays: 41 });
 assert.deepEqual(waiting([], "BILLED", now), { count: 0, oldestDays: 0 });
 
-const ledger = (balance: number, oldestInvoiceDays: number | null) => ({ balance, oldestInvoiceDays }) as OutletLedger;
-assert.deepEqual(overdue([ledger(100.5, 31), ledger(50, 30), ledger(-20, 90), ledger(200, 45), ledger(10, null)]), { count: 2, amount: 300.5 });
+// A billed order waits from the day it was billed, not the day it was taken.
+assert.equal(waiting([{ ...order(37, "BILLED", []), billedAt: ago(0) }], "BILLED", now).oldestDays, 0);
+
+const cover = (stock: number, free: number, daysLeft: number) => coverText({ productId: "a", name: "a", perDay: 1, stock, free, daysLeft });
+assert.equal(cover(0, 0, 0), "none left");
+assert.equal(cover(60, 0, 0), "all promised to orders");
+assert.equal(cover(5, 5, 0), "under a day left");
+assert.equal(cover(10, 10, 1), "1 day left");
+
+const ledger = (balance: number, bills: [number, number][]) =>
+  ({ balance, openInvoices: bills.map(([balanceDue, daysOutstanding]) => ({ balanceDue, daysOutstanding })) }) as OutletLedger;
+assert.deepEqual(
+  overdue([
+    ledger(127630, [[4240, 34], [123390, 2]]), // one late bill does not make the rest late
+    ledger(50, [[50, 30]]), // exactly 30 days is not over 30
+    ledger(-20, [[80, 90]]), // in credit overall: nothing to chase
+    ledger(300, [[500, 45]]), // a manual credit took 200 off
+    ledger(10, []),
+  ]),
+  { count: 2, amount: 4540 },
+);
 console.log("today: all checks passed");

@@ -687,8 +687,21 @@ export default function Dashboard() {
             </div>
           )}
 
+          {!isAgent && !billingMode && data && (
+            <div className="pt-6">
+              <TodayStrip
+                data={data}
+                onOrders={(status) => {
+                  setOrdersStart((o) => ({ status, at: o.at + 1 }));
+                  openFromStrip("orders");
+                }}
+                onOpen={openFromStrip}
+              />
+            </div>
+          )}
+
           {user.role === "admin" && !billingMode && (
-            <section className="grid gap-3 py-6 sm:grid-cols-2 lg:grid-cols-3 min-[1700px]:grid-cols-5">
+            <section className={`grid gap-3 pb-6 ${data ? "pt-0" : "pt-6"} sm:grid-cols-2 lg:grid-cols-3 min-[1700px]:grid-cols-5`}>
               <StatCard label={`Billed · ${metrics?.monthLabel ?? "this month"}`} value={metrics ? formatMoney(metrics.monthBilled) : "—"} icon={IndianRupee} tone="lime" trend={metrics?.trends?.billed} />
               <StatCard label={`Collected · ${metrics?.monthLabel ?? "this month"}`} value={metrics ? formatMoney(metrics.monthCollected) : "—"} icon={Wallet} tone="gold" trend={metrics?.trends?.collected} />
               <StatCard label="Outstanding" value={metrics ? formatMoney(metrics.totalOutstanding) : "—"} icon={ReceiptText} tone="rose" />
@@ -700,19 +713,6 @@ export default function Dashboard() {
                 tone="rose"
               />
             </section>
-          )}
-
-          {!isAgent && !billingMode && data && (
-            <div className={user.role === "admin" ? "" : "pt-6"}>
-              <TodayStrip
-                data={data}
-                onOrders={(status) => {
-                  setOrdersStart((o) => ({ status, at: o.at + 1 }));
-                  openFromStrip("orders");
-                }}
-                onOpen={openFromStrip}
-              />
-            </div>
           )}
 
           {isAgent && (
