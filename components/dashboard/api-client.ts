@@ -399,6 +399,7 @@ export const api = {
   orders: (status?: FulfilmentStatus) => request<OrderDTO[]>(`/api/orders${status ? `?status=${status}` : ""}`),
   /** Looks through every order, not just the ones already loaded, by bill number or outlet name. */
   findOrders: (text: string) => request<OrderDTO[]>(`/api/orders?find=${enc(text)}`),
+  findBills: (bill: string) => request<OrderDTO[]>(`/api/orders?bill=${enc(bill)}`),
   downloadOrdersCsv: (status?: FulfilmentStatus) => downloadFile(`/api/orders/csv${status ? `?status=${status}` : ""}`, "orders.csv"),
   updateOrder: (id: string, input: UpdateOrderInput) => patch<OrderDTO>(`/api/orders/${enc(id)}`, input),
   getInvoiceSeries: () => request<InvoiceSeriesDTO>("/api/einvoice/series"),

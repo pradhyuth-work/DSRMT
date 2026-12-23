@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { FileCheck, Loader2, Pencil } from "lucide-react";
+import { FileCheck, Loader2, Pencil, Search, X } from "lucide-react";
 import type { AuthUser, EInvoiceListDTO, InvoiceSeriesDTO, OrderDTO, ProductDTO } from "@/lib/types";
 import { formatMoney, round2 } from "@/lib/money";
 import { api } from "./api-client";
@@ -19,8 +19,8 @@ import PurchaseRegister from "./PurchaseRegister";
 import { Chip, PageHead, Tiles, type Tone } from "./billing-ui";
 import { SELLER } from "@/lib/seller";
 import { computeLine } from "@/lib/gst";
+import { billKey } from "@/lib/bill-search";
 import { ShipToFields, emptyShipTo, shipToIncomplete, shipToInput, type ShipToForm } from "./ShipTo";
-import { useOrderSearch } from "./useOrderSearch";
 import type { DashboardData } from "./Dashboard";
 
 export type BillTab = "desk" | "invoices" | "returns" | "pos" | "inwarding" | "purchases" | "upload" | "reports" | "setup";
@@ -567,14 +567,33 @@ function Desk({
 
 /* -------------------------------------------------------------- invoices */
 
+
 function Invoices({ data, series, isAdmin, onDone }: { data: DashboardData; series: InvoiceSeriesDTO | null; isAdmin: boolean; onDone: (text: string) => Promise<void> }) {
   const af = useAgentFilter(data);
   const [search, setSearch] = useState("");
-  const { orders: searchable, searching } = useOrderSearch(data.orders, search);
+  const query = billKey(search);
+  // data.orders holds only the latest orders, so a search also asks the server for older bills.
+  const [found, setFound] = useState<{ query: string; orders: OrderDTO[]; failed?: boolean }>({ query: "", orders: [] });
+  useEffect(() => {
+    if (!query) return;
+    let stale = false;
+    const t = setTimeout(() => {
+      api.findBills(query)
+        .then((orders) => { if (!stale) setFound({ query, orders }); })
+        .catch(() => { if (!stale) setFound({ query, orders: [], failed: true }); });
+    }, 300);
+    return () => { stale = true; clearTimeout(t); };
+  }, [query, data.orders]);
+  const searching = !!query && found.query !== query;
+  const all = useMemo(() => {
+    if (!query) return data.orders;
+    const loaded = new Set(data.orders.map((o) => o.id));
+    return [...data.orders, ...found.orders.filter((o) => !loaded.has(o.id))];
+  }, [data.orders, found, query]);
   const list = useMemo(
-    () => searchable.filter((o) => o.invoiceNumber && (o.fulfilmentStatus !== "PENDING") && af.matches(o) && `${o.invoiceNumber} ${o.outletName}`.toLowerCase().includes(search.trim().toLowerCase())).sort((a, b) => (b.billedAt ?? "").localeCompare(a.billedAt ?? "")),
+    () => all.filter((o) => o.invoiceNumber && (o.fulfilmentStatus !== "PENDING") && af.matches(o) && (!query || billKey(o.invoiceNumber).includes(query))).sort((a, b) => (b.billedAt ?? "").localeCompare(a.billedAt ?? "")),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [searchable, search, af.agentId, data.outlets],
+    [all, af.agentId, data.outlets, query],
   );
   const [selId, setSelId] = useState<string | null>(null);
   const [page, setPage] = useState(0);
@@ -584,6 +603,7 @@ function Invoices({ data, series, isAdmin, onDone }: { data: DashboardData; seri
   const sel = shown.find((o) => o.id === selId) ?? null;
   const toggle = (id: string) => setSelId((cur) => (cur === id ? null : id));
   const turn = (to: number) => { setSelId(null); setPage(to); document.getElementById("invoice-list")?.scrollIntoView({ block: "start" }); };
+  const find = (v: string) => { setSearch(v); setPage(0); setSelId(null); };
   const [reason, setReason] = useState<string>(REASONS[0]);
   const [back, setBack] = useState(true);
   const [reuse, setReuse] = useState(false);
@@ -685,14 +705,23 @@ function Invoices({ data, series, isAdmin, onDone }: { data: DashboardData; seri
         { label: "Bills listed", value: list.length },
       ]} />
 
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-        <input type="search" className="input h-10 w-full sm:flex-1" placeholder="Search bill number or outlet" aria-label="Search bill number or outlet"
-          value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); setSelId(null); }} />
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="relative w-full sm:w-56">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <input className="input w-full pl-9 pr-10" placeholder="Search bill number…" aria-label="Search by bill number" autoComplete="off" enterKeyHint="search"
+            value={search} onChange={(e) => find(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
+          {search && (
+            <button type="button" className="focus-ring absolute right-1 top-1/2 -translate-y-1/2 rounded-lg p-2 text-muted-foreground hover:text-foreground" aria-label="Clear search" onClick={() => find("")}>
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
         <AgentFilter agentId={af.agentId} setAgentId={(v) => { af.setAgentId(v); setPage(0); setSelId(null); }} options={af.options} />
       </div>
+      {query && !searching && found.failed && <Alert kind="warning">Could not check older bills. Only the latest orders were searched.</Alert>}
       {dlErr && <Alert kind="error">{dlErr}</Alert>}
       <div id="invoice-list" className="card min-w-0 scroll-mt-20">
-        {list.length === 0 ? <EmptyState>{searching ? "Searching older bills…" : search.trim() ? "No bill matches." : af.agentId ? "No invoices for this field agent." : "No invoices yet."}</EmptyState> : (
+        {list.length === 0 ? <EmptyState>{searching ? "Searching…" : query ? `No bill matches “${search.trim()}”${af.agentId ? " for this field agent" : ""}.` : af.agentId ? "No invoices for this field agent." : "No invoices yet."}</EmptyState> : (
           <div className="divide-y divide-border">
             <div className="hidden grid-cols-[1fr_2fr_1fr_1.2fr_auto] gap-2 px-4 py-2 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground xl:grid"><div>Invoice</div><div>Outlet</div><div className="text-right">Amount</div><div className="pl-4">Status</div><div className="w-[270px]">Actions</div></div>
             {shown.map((o) => {

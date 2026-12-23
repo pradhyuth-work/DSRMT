@@ -7,6 +7,7 @@ import { formatMoney } from "@/lib/money";
 import { api } from "./api-client";
 import { Alert, EmptyState, formatDate, Skeleton } from "./ui";
 import { Chip, PageHead } from "./billing-ui";
+import { billKey } from "@/lib/bill-search";
 import { useOrderSearch } from "./useOrderSearch";
 import type { DashboardData } from "./Dashboard";
 
@@ -40,7 +41,7 @@ export default function SalesReturns({ data, onSaved }: { data: DashboardData; o
     const q = search.trim().toLowerCase();
     return searchable
       .filter((o) => o.invoiceNumber && !o.billedOutside && (o.fulfilmentStatus === "BILLED" || o.fulfilmentStatus === "DISPATCHED"))
-      .filter((o) => !q || `${o.invoiceNumber} ${o.outletName}`.toLowerCase().includes(q))
+      .filter((o) => !q || o.outletName.toLowerCase().includes(q) || (!!billKey(q) && billKey(o.invoiceNumber ?? "").includes(billKey(q))))
       .sort((a, b) => (b.billedAt ?? "").localeCompare(a.billedAt ?? ""))
       .slice(0, q ? 20 : 5);
   }, [searchable, search]);

@@ -10,6 +10,7 @@ import { Alert, EmptyState, FulfilmentBadge, Modal, PAGE_SIZE, Pagination, Statu
 import { Combobox } from "./Combobox";
 import { RangePicker } from "./RangePicker";
 import type { DateRange } from "./date-range";
+import { billKey } from "@/lib/bill-search";
 import { useOrderSearch } from "./useOrderSearch";
 import type { DashboardData } from "./Dashboard";
 
@@ -79,14 +80,14 @@ export default function OrdersView({
     [dateRange],
   );
 
-  const billQuery = billSearch.trim().toLowerCase();
+  const billQuery = billKey(billSearch);
   const { orders: searchable, searching } = useOrderSearch(data.orders, billSearch);
 
   const orders = useMemo(() => {
     // A bill-number search looks across every status — bill numbers only exist on
     // billed+ orders, so honouring the status tab too would hide results on Pending/All.
     if (billQuery) {
-      return searchable.filter((o) => o.invoiceNumber?.toLowerCase().includes(billQuery)).filter(byAgent).filter(byDate);
+      return searchable.filter((o) => o.invoiceNumber && billKey(o.invoiceNumber).includes(billQuery)).filter(byAgent).filter(byDate);
     }
     const list = (filter === "ALL" ? data.orders : data.orders.filter((o) => o.fulfilmentStatus === filter)).filter(byAgent).filter(byDate);
     // Oldest first for the pending/billed queues so the longest-waiting order is on top.

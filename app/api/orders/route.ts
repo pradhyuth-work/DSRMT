@@ -3,6 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { HttpError, errorResponse } from "@/lib/api";
 import { ALL_ROLES, authorize } from "@/lib/auth";
+import { billKey, billTokens } from "@/lib/bill-search";
 import { agentOrderScope, orderInclude, toOrderDTO } from "@/lib/orders";
 import type { FulfilmentStatus, OrderDTO } from "@/lib/types";
 
@@ -11,14 +12,14 @@ export const dynamic = "force-dynamic";
 const STATUSES: FulfilmentStatus[] = ["PENDING", "BILLED", "DISPATCHED", "CANCELLED"];
 /** Finished orders (dispatched / cancelled) sent with the list. Open ones are never cut off. */
 const CLOSED_LIMIT = 200;
-const FIND_LIMIT = 50;
+const FIND_LIMIT = 200;
 const OPEN: FulfilmentStatus[] = ["PENDING", "BILLED"];
 
 /**
  * Lists orders, newest first (?status=PENDING|BILLED|DISPATCHED|CANCELLED to filter).
  * Every open order (pending or billed) is always included, however old; only finished orders are
- * limited to the latest ones. ?find= looks through all orders by bill number or outlet name, so an
- * older bill can still be reached.
+ * limited to the latest ones. Two lookups go through every order, so an older bill can still be
+ * reached: ?bill=528 by bill number, ?find= by bill number or outlet name.
  * Admin and stock see every order; agents only see their own orders
  * for outlets on their route.
  */
@@ -34,11 +35,15 @@ export async function GET(req: Request) {
     const list = (where: Prisma.InvoiceWhereInput, take?: number, order: "asc" | "desc" = "desc") =>
       prisma.invoice.findMany({ where: { AND: [scope, where] }, orderBy: { createdAt: order }, take, include: orderInclude });
 
-    const find = params.get("find")?.trim().slice(0, 60);
+    const bill = (params.get("bill") ?? "").slice(0, 40);
+    const find = (params.get("find") ?? "").trim().slice(0, 60);
+    const billMatches = (text: string): Prisma.InvoiceWhereInput => ({ AND: billTokens(text).map((t) => ({ invoiceNumber: { contains: t, mode: "insensitive" as const } })) });
     let orders;
-    if (find) {
-      const contains = { contains: find, mode: "insensitive" as const };
-      orders = await list({ fulfilmentStatus: status ?? undefined, OR: [{ invoiceNumber: contains }, { outlet: { name: contains } }] }, FIND_LIMIT);
+    if (billKey(bill)) {
+      orders = await list({ fulfilmentStatus: status ?? undefined, ...billMatches(bill) }, FIND_LIMIT);
+    } else if (find) {
+      const byOutlet: Prisma.InvoiceWhereInput = { outlet: { name: { contains: find, mode: "insensitive" } } };
+      orders = await list({ fulfilmentStatus: status ?? undefined, OR: billKey(find) ? [billMatches(find), byOutlet] : [byOutlet] }, FIND_LIMIT);
     } else if (status) {
       // Oldest first when working the pending queue; newest first otherwise.
       orders = await list({ fulfilmentStatus: status }, OPEN.includes(status) ? undefined : CLOSED_LIMIT, status === "PENDING" ? "asc" : "desc");
