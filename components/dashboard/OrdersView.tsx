@@ -10,6 +10,7 @@ import { Alert, EmptyState, FulfilmentBadge, Modal, PAGE_SIZE, Pagination, Statu
 import { Combobox } from "./Combobox";
 import { RangePicker } from "./RangePicker";
 import type { DateRange } from "./date-range";
+import { useOrderSearch } from "./useOrderSearch";
 import type { DashboardData } from "./Dashboard";
 
 type Filter = FulfilmentStatus | "ALL";
@@ -30,15 +31,18 @@ export default function OrdersView({
   user,
   onSaved,
   onOpenBilling,
+  startOn = "PENDING",
 }: {
   data: DashboardData;
   user: AuthUser;
   onSaved: () => Promise<void>;
   /** Switches the app to Billing mode on this order. */
   onOpenBilling?: (orderId: string) => void;
+  /** The queue shown first. */
+  startOn?: FulfilmentStatus;
 }) {
   // Everyone lands on the pending queue — the list that actually needs action today.
-  const [filter, setFilter] = useState<Filter>("PENDING");
+  const [filter, setFilter] = useState<Filter>(startOn);
   // Only meaningful for admin/stock, who see every agent's orders — agents only ever see
   // their own regardless, so the filter is never shown to them.
   const [agentFilter, setAgentFilter] = useState("");
@@ -76,17 +80,18 @@ export default function OrdersView({
   );
 
   const billQuery = billSearch.trim().toLowerCase();
+  const { orders: searchable, searching } = useOrderSearch(data.orders, billSearch);
 
   const orders = useMemo(() => {
     // A bill-number search looks across every status — bill numbers only exist on
     // billed+ orders, so honouring the status tab too would hide results on Pending/All.
     if (billQuery) {
-      return data.orders.filter((o) => o.invoiceNumber?.toLowerCase().includes(billQuery)).filter(byAgent).filter(byDate);
+      return searchable.filter((o) => o.invoiceNumber?.toLowerCase().includes(billQuery)).filter(byAgent).filter(byDate);
     }
     const list = (filter === "ALL" ? data.orders : data.orders.filter((o) => o.fulfilmentStatus === filter)).filter(byAgent).filter(byDate);
     // Oldest first for the pending/billed queues so the longest-waiting order is on top.
     return filter === "PENDING" || filter === "BILLED" ? [...list].sort((a, b) => a.createdAt.localeCompare(b.createdAt)) : list;
-  }, [data.orders, filter, byAgent, byDate, billQuery]);
+  }, [data.orders, searchable, filter, byAgent, byDate, billQuery]);
 
   const counts = useMemo(() => {
     const c: Record<Filter, number> = { ALL: 0, PENDING: 0, BILLED: 0, DISPATCHED: 0, CANCELLED: 0 };
@@ -330,7 +335,7 @@ export default function OrdersView({
 
       {orders.length === 0 ? (
         <div className="card">
-          <EmptyState>{billQuery ? `No bill matches “${billSearch.trim()}”.` : "No orders here."}</EmptyState>
+          <EmptyState>{searching ? "Searching older bills…" : billQuery ? `No bill matches “${billSearch.trim()}”.` : "No orders here."}</EmptyState>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">

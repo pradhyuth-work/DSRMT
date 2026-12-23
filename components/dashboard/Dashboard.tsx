@@ -35,6 +35,7 @@ import {
 } from "lucide-react";
 import type {
   AuthUser,
+  FulfilmentStatus,
   OrderDTO,
   OutletDTO,
   ProductDTO,
@@ -55,6 +56,7 @@ import AgentOrderForm from "./AgentOrderForm";
 import OrdersView from "./OrdersView";
 import OutletLedgers from "./OutletLedgers";
 import PaymentsView from "./PaymentsView";
+import TodayStrip from "./TodayStrip";
 import StaffPerformanceView from "./StaffPerformance";
 import InventoryManager from "./InventoryManager";
 import OutletsInCreditView from "./OutletsInCreditView";
@@ -210,6 +212,8 @@ export default function Dashboard() {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [booting, setBooting] = useState(true);
   const [tab, setTab] = useState<TabId>("sale");
+  // Which queue Orders opens on; `at` changes on each tap so Orders switches even when already open.
+  const [ordersStart, setOrdersStart] = useState<{ status: FulfilmentStatus; at: number }>({ status: "PENDING", at: 0 });
   // Operations = the day-to-day views; Billing = the GST invoice desk (admin only).
   const [mode, setMode] = useState<"ops" | "bill">("ops");
   const [billFocusId, setBillFocusId] = useState<string | null>(null);
@@ -384,6 +388,11 @@ export default function Dashboard() {
       ))}
     </div>
   );
+  // On a phone the screen that opens is below the strip, so bring it into view.
+  const openFromStrip = (id: TabId) => {
+    setTab(id);
+    requestAnimationFrame(() => document.getElementById("work-area")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  };
   const initials = user.name
     .split(/\s+/)
     .map((p) => p[0])
@@ -693,6 +702,19 @@ export default function Dashboard() {
             </section>
           )}
 
+          {!isAgent && !billingMode && data && (
+            <div className={user.role === "admin" ? "" : "pt-6"}>
+              <TodayStrip
+                data={data}
+                onOrders={(status) => {
+                  setOrdersStart((o) => ({ status, at: o.at + 1 }));
+                  openFromStrip("orders");
+                }}
+                onOpen={openFromStrip}
+              />
+            </div>
+          )}
+
           {isAgent && (
             <div className="mt-5">
               <p className="text-2xl font-bold tracking-[-.03em]">Welcome, {user.name.split(/\s+/)[0]}</p>
@@ -715,7 +737,7 @@ export default function Dashboard() {
             </div>
           )}
 
-          <div className={isAgent ? "app-enter mt-5" : "app-enter py-2"}>
+          <div id="work-area" className={isAgent ? "app-enter mt-5" : "app-enter scroll-mt-20 py-2"}>
             {error && (
               <div className="mb-4">
                 <Alert kind="error">{error}</Alert>
@@ -736,7 +758,7 @@ export default function Dashboard() {
                   ) : (
                     <SaleForm data={data} user={user} onSaved={refresh} />
                   ))}
-                {tab === "orders" && <OrdersView data={data} user={user} onSaved={refresh} onOpenBilling={(id) => { setBillFocusId(id); setBillTab("desk"); setMode("bill"); }} />}
+                {tab === "orders" && <OrdersView key={ordersStart.at} startOn={ordersStart.status} data={data} user={user} onSaved={refresh} onOpenBilling={(id) => { setBillFocusId(id); setBillTab("desk"); setMode("bill"); }} />}
                 {tab === "ledgers" && data.reports && (
                   <OutletLedgers
                     data={{ reports: data.reports, staff: data.staff, outlets: data.outlets, routes: data.routes }}

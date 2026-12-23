@@ -7,6 +7,7 @@ import { formatMoney } from "@/lib/money";
 import { api } from "./api-client";
 import { Alert, EmptyState, formatDate, Skeleton } from "./ui";
 import { Chip, PageHead } from "./billing-ui";
+import { useOrderSearch } from "./useOrderSearch";
 import type { DashboardData } from "./Dashboard";
 
 const REASONS = ["Damaged", "Expired", "Wrong item", "Unsold"] as const;
@@ -34,14 +35,15 @@ export default function SalesReturns({ data, onSaved }: { data: DashboardData; o
     setBusy(false);
   }
 
+  const { orders: searchable, searching } = useOrderSearch(data.orders, search);
   const bills = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return data.orders
+    return searchable
       .filter((o) => o.invoiceNumber && !o.billedOutside && (o.fulfilmentStatus === "BILLED" || o.fulfilmentStatus === "DISPATCHED"))
       .filter((o) => !q || `${o.invoiceNumber} ${o.outletName}`.toLowerCase().includes(q))
       .sort((a, b) => (b.billedAt ?? "").localeCompare(a.billedAt ?? ""))
       .slice(0, q ? 20 : 5);
-  }, [data.orders, search]);
+  }, [searchable, search]);
 
   const reset = () => { setBill(null); setPreview(null); setMade(null); setQty({}); setReason(REASONS[0]); setRestock(true); setErr(null); setSearch(""); };
   const items = () => Object.entries(qty).filter(([, q]) => q > 0).map(([invoiceItemId, quantity]) => ({ invoiceItemId, quantity }));
@@ -155,7 +157,7 @@ export default function SalesReturns({ data, onSaved }: { data: DashboardData; o
                   <span className="shrink-0 text-right"><span className="block font-bold tabular-nums">{formatMoney(o.totalAmount)}</span><span className="block text-[11px] text-muted-foreground">owes {formatMoney(o.balanceDue)}</span></span>
                 </button>
               ))}
-              {bills.length === 0 && <EmptyState>No bill found. Only bills made in the app can be returned against.</EmptyState>}
+              {bills.length === 0 && <EmptyState>{searching ? "Searching older bills…" : "No bill found. Only bills made in the app can be returned against."}</EmptyState>}
             </div>
           </div>
           <div className="card divide-y divide-border">

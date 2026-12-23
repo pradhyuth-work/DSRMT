@@ -9,32 +9,46 @@ import type { FulfilmentStatus, OrderDTO } from "@/lib/types";
 export const dynamic = "force-dynamic";
 
 const STATUSES: FulfilmentStatus[] = ["PENDING", "BILLED", "DISPATCHED", "CANCELLED"];
-const LIMIT = 200;
+/** Finished orders (dispatched / cancelled) sent with the list. Open ones are never cut off. */
+const CLOSED_LIMIT = 200;
+const FIND_LIMIT = 50;
+const OPEN: FulfilmentStatus[] = ["PENDING", "BILLED"];
 
 /**
  * Lists orders, newest first (?status=PENDING|BILLED|DISPATCHED|CANCELLED to filter).
+ * Every open order (pending or billed) is always included, however old; only finished orders are
+ * limited to the latest ones. ?find= looks through all orders by bill number or outlet name, so an
+ * older bill can still be reached.
  * Admin and stock see every order; agents only see their own orders
  * for outlets on their route.
  */
 export async function GET(req: Request) {
   try {
     const user = await authorize(req, ALL_ROLES);
-    const status = new URL(req.url).searchParams.get("status");
-    if (status && !STATUSES.includes(status as FulfilmentStatus)) {
+    const params = new URL(req.url).searchParams;
+    const status = params.get("status") as FulfilmentStatus | null;
+    if (status && !STATUSES.includes(status)) {
       throw new HttpError(400, `status must be one of ${STATUSES.join(", ")}`);
     }
+    const scope: Prisma.InvoiceWhereInput = user.role === "agent" ? agentOrderScope(user.id) : {};
+    const list = (where: Prisma.InvoiceWhereInput, take?: number, order: "asc" | "desc" = "desc") =>
+      prisma.invoice.findMany({ where: { AND: [scope, where] }, orderBy: { createdAt: order }, take, include: orderInclude });
 
-    const where: Prisma.InvoiceWhereInput = {
-      fulfilmentStatus: (status as FulfilmentStatus | null) ?? undefined,
-      ...(user.role === "agent" ? agentOrderScope(user.id) : {}),
-    };
-    const orders = await prisma.invoice.findMany({
-      where,
+    const find = params.get("find")?.trim().slice(0, 60);
+    let orders;
+    if (find) {
+      const contains = { contains: find, mode: "insensitive" as const };
+      orders = await list({ fulfilmentStatus: status ?? undefined, OR: [{ invoiceNumber: contains }, { outlet: { name: contains } }] }, FIND_LIMIT);
+    } else if (status) {
       // Oldest first when working the pending queue; newest first otherwise.
-      orderBy: { createdAt: status === "PENDING" ? "asc" : "desc" },
-      take: LIMIT,
-      include: orderInclude,
-    });
+      orders = await list({ fulfilmentStatus: status }, OPEN.includes(status) ? undefined : CLOSED_LIMIT, status === "PENDING" ? "asc" : "desc");
+    } else {
+      const [open, closed] = await Promise.all([
+        list({ fulfilmentStatus: { in: OPEN } }),
+        list({ fulfilmentStatus: { notIn: OPEN } }, CLOSED_LIMIT),
+      ]);
+      orders = [...open, ...closed].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+    }
     const body: OrderDTO[] = orders.map(toOrderDTO);
     return NextResponse.json(body);
   } catch (err) {

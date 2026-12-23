@@ -13,6 +13,7 @@
     "seed-admin": "tsx scripts/seed-admin.ts",
     "test:scheme-savings": "tsx scripts/test-scheme-savings.ts",
     "test:einvoice-live": "tsx scripts/test-einvoice-live.ts",
+    "test:today": "tsx scripts/test-today.ts",
     "postinstall": "prisma generate"
   },
   "prisma": {

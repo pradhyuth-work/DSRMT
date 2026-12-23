@@ -20,6 +20,7 @@ import { Chip, PageHead, Tiles, type Tone } from "./billing-ui";
 import { SELLER } from "@/lib/seller";
 import { computeLine } from "@/lib/gst";
 import { ShipToFields, emptyShipTo, shipToIncomplete, shipToInput, type ShipToForm } from "./ShipTo";
+import { useOrderSearch } from "./useOrderSearch";
 import type { DashboardData } from "./Dashboard";
 
 export type BillTab = "desk" | "invoices" | "returns" | "pos" | "inwarding" | "purchases" | "upload" | "reports" | "setup";
@@ -568,10 +569,12 @@ function Desk({
 
 function Invoices({ data, series, isAdmin, onDone }: { data: DashboardData; series: InvoiceSeriesDTO | null; isAdmin: boolean; onDone: (text: string) => Promise<void> }) {
   const af = useAgentFilter(data);
+  const [search, setSearch] = useState("");
+  const { orders: searchable, searching } = useOrderSearch(data.orders, search);
   const list = useMemo(
-    () => data.orders.filter((o) => o.invoiceNumber && (o.fulfilmentStatus !== "PENDING") && af.matches(o)).sort((a, b) => (b.billedAt ?? "").localeCompare(a.billedAt ?? "")),
+    () => searchable.filter((o) => o.invoiceNumber && (o.fulfilmentStatus !== "PENDING") && af.matches(o) && `${o.invoiceNumber} ${o.outletName}`.toLowerCase().includes(search.trim().toLowerCase())).sort((a, b) => (b.billedAt ?? "").localeCompare(a.billedAt ?? "")),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data.orders, af.agentId, data.outlets],
+    [searchable, search, af.agentId, data.outlets],
   );
   const [selId, setSelId] = useState<string | null>(null);
   const [page, setPage] = useState(0);
@@ -682,10 +685,14 @@ function Invoices({ data, series, isAdmin, onDone }: { data: DashboardData; seri
         { label: "Bills listed", value: list.length },
       ]} />
 
-      <AgentFilter agentId={af.agentId} setAgentId={(v) => { af.setAgentId(v); setPage(0); setSelId(null); }} options={af.options} />
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <input type="search" className="input h-10 w-full sm:flex-1" placeholder="Search bill number or outlet" aria-label="Search bill number or outlet"
+          value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); setSelId(null); }} />
+        <AgentFilter agentId={af.agentId} setAgentId={(v) => { af.setAgentId(v); setPage(0); setSelId(null); }} options={af.options} />
+      </div>
       {dlErr && <Alert kind="error">{dlErr}</Alert>}
       <div id="invoice-list" className="card min-w-0 scroll-mt-20">
-        {list.length === 0 ? <EmptyState>{af.agentId ? "No invoices for this field agent." : "No invoices yet."}</EmptyState> : (
+        {list.length === 0 ? <EmptyState>{searching ? "Searching older bills…" : search.trim() ? "No bill matches." : af.agentId ? "No invoices for this field agent." : "No invoices yet."}</EmptyState> : (
           <div className="divide-y divide-border">
             <div className="hidden grid-cols-[1fr_2fr_1fr_1.2fr_auto] gap-2 px-4 py-2 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground xl:grid"><div>Invoice</div><div>Outlet</div><div className="text-right">Amount</div><div className="pl-4">Status</div><div className="w-[270px]">Actions</div></div>
             {shown.map((o) => {
