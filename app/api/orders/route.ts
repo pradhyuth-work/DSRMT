@@ -3,6 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { HttpError, errorResponse } from "@/lib/api";
 import { ALL_ROLES, authorize } from "@/lib/auth";
+import { billKey, billTokens } from "@/lib/bill-search";
 import { agentOrderScope, orderInclude, toOrderDTO } from "@/lib/orders";
 import type { FulfilmentStatus, OrderDTO } from "@/lib/types";
 
@@ -12,14 +13,17 @@ const STATUSES: FulfilmentStatus[] = ["PENDING", "BILLED", "DISPATCHED", "CANCEL
 const LIMIT = 200;
 
 /**
- * Lists orders, newest first (?status=PENDING|BILLED|DISPATCHED|CANCELLED to filter).
+ * Lists orders, newest first (?status=PENDING|BILLED|DISPATCHED|CANCELLED to filter;
+ * ?bill=528 to look a bill number up across every order, not just the latest ones).
  * Admin and stock see every order; agents only see their own orders
  * for outlets on their route.
  */
 export async function GET(req: Request) {
   try {
     const user = await authorize(req, ALL_ROLES);
-    const status = new URL(req.url).searchParams.get("status");
+    const params = new URL(req.url).searchParams;
+    const status = params.get("status");
+    const bill = (params.get("bill") ?? "").slice(0, 40);
     if (status && !STATUSES.includes(status as FulfilmentStatus)) {
       throw new HttpError(400, `status must be one of ${STATUSES.join(", ")}`);
     }
@@ -27,6 +31,7 @@ export async function GET(req: Request) {
     const where: Prisma.InvoiceWhereInput = {
       fulfilmentStatus: (status as FulfilmentStatus | null) ?? undefined,
       ...(user.role === "agent" ? agentOrderScope(user.id) : {}),
+      ...(billKey(bill) ? { AND: billTokens(bill).map((t) => ({ invoiceNumber: { contains: t, mode: "insensitive" as const } })) } : {}),
     };
     const orders = await prisma.invoice.findMany({
       where,
