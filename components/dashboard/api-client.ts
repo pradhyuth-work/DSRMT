@@ -398,6 +398,7 @@ export const api = {
   createSale: (input: CreateSaleInput) => post<CreateSaleResponse>("/api/sales", input),
   orders: (status?: FulfilmentStatus) => request<OrderDTO[]>(`/api/orders${status ? `?status=${status}` : ""}`),
   findBills: (bill: string) => request<OrderDTO[]>(`/api/orders?bill=${enc(bill)}`),
+  findOrders: (text: string) => request<OrderDTO[]>(`/api/orders?find=${enc(text)}`),
   downloadOrdersCsv: (status?: FulfilmentStatus) => downloadFile(`/api/orders/csv${status ? `?status=${status}` : ""}`, "orders.csv"),
   updateOrder: (id: string, input: UpdateOrderInput) => patch<OrderDTO>(`/api/orders/${enc(id)}`, input),
   getInvoiceSeries: () => request<InvoiceSeriesDTO>("/api/einvoice/series"),

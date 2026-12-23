@@ -571,14 +571,14 @@ function Desk({
 function Invoices({ data, series, isAdmin, onDone }: { data: DashboardData; series: InvoiceSeriesDTO | null; isAdmin: boolean; onDone: (text: string) => Promise<void> }) {
   const af = useAgentFilter(data);
   const [search, setSearch] = useState("");
-  const query = billKey(search);
+  const query = search.trim().toLowerCase(); // a bill number or an outlet name
   // data.orders holds only the latest orders, so a search also asks the server for older bills.
   const [found, setFound] = useState<{ query: string; orders: OrderDTO[]; failed?: boolean }>({ query: "", orders: [] });
   useEffect(() => {
     if (!query) return;
     let stale = false;
     const t = setTimeout(() => {
-      api.findBills(query)
+      api.findOrders(query)
         .then((orders) => { if (!stale) setFound({ query, orders }); })
         .catch(() => { if (!stale) setFound({ query, orders: [], failed: true }); });
     }, 300);
@@ -591,7 +591,7 @@ function Invoices({ data, series, isAdmin, onDone }: { data: DashboardData; seri
     return [...data.orders, ...found.orders.filter((o) => !loaded.has(o.id))];
   }, [data.orders, found, query]);
   const list = useMemo(
-    () => all.filter((o) => o.invoiceNumber && (o.fulfilmentStatus !== "PENDING") && af.matches(o) && (!query || billKey(o.invoiceNumber).includes(query))).sort((a, b) => (b.billedAt ?? "").localeCompare(a.billedAt ?? "")),
+    () => all.filter((o) => o.invoiceNumber && (o.fulfilmentStatus !== "PENDING") && af.matches(o) && (!query || o.outletName.toLowerCase().includes(query) || (!!billKey(query) && billKey(o.invoiceNumber).includes(billKey(query))))).sort((a, b) => (b.billedAt ?? "").localeCompare(a.billedAt ?? "")),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [all, af.agentId, data.outlets, query],
   );
@@ -708,7 +708,7 @@ function Invoices({ data, series, isAdmin, onDone }: { data: DashboardData; seri
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="relative w-full sm:w-56">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <input className="input w-full pl-9 pr-10" placeholder="Search bill number…" aria-label="Search by bill number" autoComplete="off" enterKeyHint="search"
+          <input className="input w-full pl-9 pr-10" placeholder="Bill no. or outlet…" aria-label="Search by bill number or outlet name" autoComplete="off" enterKeyHint="search"
             value={search} onChange={(e) => find(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
           {search && (
             <button type="button" className="focus-ring absolute right-1 top-1/2 -translate-y-1/2 rounded-lg p-2 text-muted-foreground hover:text-foreground" aria-label="Clear search" onClick={() => find("")}>
@@ -721,7 +721,7 @@ function Invoices({ data, series, isAdmin, onDone }: { data: DashboardData; seri
       {query && !searching && found.failed && <Alert kind="warning">Could not check older bills. Only the latest orders were searched.</Alert>}
       {dlErr && <Alert kind="error">{dlErr}</Alert>}
       <div id="invoice-list" className="card min-w-0 scroll-mt-20">
-        {list.length === 0 ? <EmptyState>{searching ? "Searching…" : query ? `No bill matches “${search.trim()}”${af.agentId ? " for this field agent" : ""}.` : af.agentId ? "No invoices for this field agent." : "No invoices yet."}</EmptyState> : (
+        {list.length === 0 ? <EmptyState>{searching ? "Searching…" : query ? `No bill or outlet matches “${search.trim()}”${af.agentId ? " for this field agent" : ""}.` : af.agentId ? "No invoices for this field agent." : "No invoices yet."}</EmptyState> : (
           <div className="divide-y divide-border">
             <div className="hidden grid-cols-[1fr_2fr_1fr_1.2fr_auto] gap-2 px-4 py-2 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground xl:grid"><div>Invoice</div><div>Outlet</div><div className="text-right">Amount</div><div className="pl-4">Status</div><div className="w-[270px]">Actions</div></div>
             {shown.map((o) => {
