@@ -20,7 +20,7 @@ const FOOT_H = 66; // the footer row: IRN, QR, terms, signature
 const FOOT_TOP = 575 - FOOT_H; // y of the rule above the footer row
 
 /** Word-wraps to the given width, at most `maxLines` lines. */
-function wrap(s: string, size: number, width: number, maxLines: number, bold = false): string[] {
+export function wrap(s: string, size: number, width: number, maxLines: number, bold = false): string[] {
   const out: string[] = [];
   let cur = "";
   for (const w of s.split(/\s+/).filter(Boolean)) {
