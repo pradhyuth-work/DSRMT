@@ -37,13 +37,15 @@ export function statusFromBalance(balanceDue: number, paid: number): "PAID" | "P
 }
 
 /**
- * Whole days elapsed since `since`, floored, never negative. Used for "days of credit" —
+ * Days from the date of `since` to today's date on the Indian calendar, never negative: something from
+ * yesterday evening is 1 day old this morning, and everything from one date has the same age. Used for "days of credit" —
  * how long an invoice's balance has been outstanding. Measured from the invoice's
  * `createdAt`, not `billedAt`: the amount is owed (and payable) from the moment the order
  * is created — billing is paperwork, not when the debt starts.
  */
 export function daysOutstanding(since: Date, now: Date = new Date()): number {
-  return Math.max(0, Math.floor((now.getTime() - since.getTime()) / 86_400_000));
+  const day = (d: Date) => Math.floor((d.getTime() + 330 * 60_000) / 86_400_000);
+  return Math.max(0, day(now) - day(since));
 }
 
 /**

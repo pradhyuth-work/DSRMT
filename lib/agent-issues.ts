@@ -151,7 +151,8 @@ interface OpenRow {
   productId: string;
   quantity: number;
   value: number;
-  oldest: Date;
+  issueId: string;
+  issuedAt: Date;
 }
 
 /**
@@ -164,11 +165,12 @@ export async function getAgentBalances(db: Db, onlyAgentId?: string): Promise<Ag
     SELECT a."agentId" AS "agentId", i."productId" AS "productId",
            SUM(i."quantity" - i."settledQty")::int AS "quantity",
            SUM((i."quantity" - i."settledQty") * i."unitPrice")::double precision AS "value",
-           MIN(a."createdAt") AS "oldest"
+           a."id" AS "issueId", a."createdAt" AS "issuedAt"
     FROM "AgentIssueItem" i
     JOIN "AgentIssue" a ON a."id" = i."issueId"
     WHERE i."settledQty" < i."quantity" ${scope}
-    GROUP BY a."agentId", i."productId"`;
+    GROUP BY a."id", i."productId"
+    ORDER BY a."createdAt", a."id"`;
 
   const [agents, products, paidSums] = await Promise.all([
     db.staff.findMany({
@@ -191,13 +193,20 @@ export async function getAgentBalances(db: Db, onlyAgentId?: string): Promise<Ag
   return agents
     .map((a): AgentBalanceDTO => {
       const rows = byAgent.get(a.id) ?? [];
-      const holdings: AgentHoldingDTO[] = rows
-        .map((r) => ({
-          productId: r.productId,
-          productName: productName.get(r.productId) ?? r.productId,
-          quantity: r.quantity,
-          value: round2(r.value),
-          oldestDays: daysOutstanding(new Date(r.oldest), now),
+      const lotsOf = new Map<string, AgentHoldingDTO["lots"]>();
+      for (const r of rows) {
+        const issuedAt = new Date(r.issuedAt);
+        const lot = { issueId: r.issueId, issuedAt: issuedAt.toISOString(), quantity: r.quantity, value: round2(r.value), days: daysOutstanding(issuedAt, now) };
+        lotsOf.set(r.productId, [...(lotsOf.get(r.productId) ?? []), lot]);
+      }
+      const holdings: AgentHoldingDTO[] = [...lotsOf]
+        .map(([productId, lots]) => ({
+          productId,
+          productName: productName.get(productId) ?? productId,
+          quantity: lots.reduce((s, l) => s + l.quantity, 0),
+          value: round2(lots.reduce((s, l) => s + l.value, 0)),
+          oldestDays: Math.max(...lots.map((l) => l.days)),
+          lots,
         }))
         .sort((x, y) => (productCode.get(x.productId) ?? 0) - (productCode.get(y.productId) ?? 0));
       return {

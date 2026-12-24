@@ -8,6 +8,8 @@ import { api } from "./api-client";
 import { Alert, DaysOutstandingBadge, EmptyState, PAGE_SIZE, Pagination, StatCard, formatDate, usePagination, Skeleton } from "./ui";
 import { Combobox } from "./Combobox";
 
+const issueDate = (iso: string) => new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
+
 /**
  * What each field agent owes for stock issued to them. Admin and stock incharge pick an agent,
  * see the units in hand and the ledger, and record cash received (admin can also write off).
@@ -190,7 +192,7 @@ export default function AgentBalancesView({ user, onSaved }: { user: AuthUser; o
             <StatCard label="Units in hand" value={String(selected.unitsInHand)} icon={Boxes} tone="teal" />
             <StatCard
               label="Oldest issue"
-              value={selected.oldestDays === null ? "—" : `${selected.oldestDays} days`}
+              value={selected.oldestDays === null ? "—" : `${selected.oldestDays} day${selected.oldestDays === 1 ? "" : "s"}`}
               icon={Clock}
               tone={selected.oldestDays !== null && selected.oldestDays > 30 ? "rose" : "lime"}
             />
@@ -211,18 +213,22 @@ export default function AgentBalancesView({ user, onSaved }: { user: AuthUser; o
                         <th className="th">Product</th>
                         <th className="th text-right">Units</th>
                         <th className="th text-right">Value</th>
-                        <th className="th">Oldest</th>
+                        <th className="th">Issued</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border">
-                      {selected.holdings.map((h) => (
-                        <tr key={h.productId} className="hover:bg-secondary">
+                      {/* One line per issue, so each age belongs to exactly the units beside it. */}
+                      {selected.holdings.flatMap((h) => h.lots.map((l) => (
+                        <tr key={`${h.productId}-${l.issueId}`} className="hover:bg-secondary">
                           <td className="td font-medium">{h.productName}</td>
-                          <td className="td text-right tabular-nums">{h.quantity}</td>
-                          <td className="td text-right font-semibold tabular-nums">{formatMoney(h.value)}</td>
-                          <td className="td"><DaysOutstandingBadge days={h.oldestDays} /></td>
+                          <td className="td text-right tabular-nums">{l.quantity}</td>
+                          <td className="td text-right font-semibold tabular-nums">{formatMoney(l.value)}</td>
+                          <td className="td">
+                            <DaysOutstandingBadge days={l.days} />
+                            <span className="block text-[11px] text-muted-foreground">{issueDate(l.issuedAt)}</span>
+                          </td>
                         </tr>
-                      ))}
+                      )))}
                     </tbody>
                   </table>
                 </div>

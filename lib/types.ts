@@ -996,6 +996,8 @@ export interface AgentHoldingDTO {
   value: number;
   /** Whole days since the oldest unsettled issue of this product. */
   oldestDays: number;
+  /** The same units split by the issue they came from, oldest first. */
+  lots: { issueId: string; issuedAt: string; quantity: number; value: number; days: number }[];
 }
 
 export interface AgentBalanceDTO {

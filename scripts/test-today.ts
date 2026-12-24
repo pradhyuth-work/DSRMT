@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import type { OrderDTO, OutletLedger, ProductDTO } from "../lib/types";
+import { daysOutstanding } from "../lib/money";
 import { coverText, overdue, runningOut, waiting } from "../lib/today";
 
 const now = new Date("2026-12-23T12:00:00+05:30");
@@ -43,4 +44,13 @@ assert.deepEqual(
   ]),
   { count: 2, amount: 4540 },
 );
+// Days go by the Indian calendar date, not blocks of 24 hours, whatever clock the server runs on.
+const at = new Date("2026-12-24T12:55:00+05:30");
+const days = (iso: string) => daysOutstanding(new Date(iso), at);
+assert.equal(days("2026-11-06T13:41:00+05:30"), 48);
+assert.equal(days("2026-12-16T12:42:00+05:30"), 8);
+assert.equal(days("2026-12-16T14:28:00+05:30"), 8, "same date, same age");
+assert.equal(days("2026-12-23T23:59:00+05:30"), 1);
+assert.equal(days("2026-12-24T00:01:00+05:30"), 0);
+assert.equal(days("2026-12-25T10:00:00+05:30"), 0);
 console.log("today: all checks passed");
