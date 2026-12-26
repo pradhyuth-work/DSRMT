@@ -8,7 +8,7 @@ import { UNIT_LABEL, isPieceItem, perLabel, purchaseLine, ratePerBase, totalAtRa
 import { ApiRequestError, api } from "./api-client";
 import { Alert, EmptyState, Modal, PAGE_SIZE, Pagination, usePagination, Skeleton } from "./ui";
 import { DateRangeFilter, type DateRange } from "./date-range";
-import { PageHead, Tiles } from "./billing-ui";
+import { Tiles } from "./billing-ui";
 
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 const dmy = (iso: string) => iso.split("-").reverse().join("-");
@@ -16,7 +16,7 @@ const MODE_LABEL = { MRP: "On MRP", INCLUSIVE: "Inclusive", EXCLUSIVE: "Exclusiv
 const csvCell = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
 
 /**
- * Purchase register: every supplier bill whose invoice date falls in the chosen range, with totals,
+ * Purchase register, the Purchases tab of Inwarding: every supplier bill whose invoice date falls in the chosen range, with totals,
  * the lines of each bill, and Edit / Delete. Admin only (the API enforces it).
  */
 export default function PurchaseRegister({ products, onSaved }: { products: ProductDTO[]; onSaved: () => Promise<void> }) {
@@ -81,7 +81,6 @@ export default function PurchaseRegister({ products, onSaved }: { products: Prod
 
   return (
     <div className="space-y-6">
-      <PageHead title="Purchase register" sub="Every supplier bill by invoice date. Open a bill to see its lines, edit it, or delete it." />
       {message && <Alert kind={message.kind}>{message.text}</Alert>}
 
       <div className="card space-y-4 p-5">

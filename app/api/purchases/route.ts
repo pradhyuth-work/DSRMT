@@ -14,7 +14,7 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 /**
  * Supplier bills entered, newest first. Admin only.
  * With ?from=YYYY-MM-DD&to=YYYY-MM-DD (either may be left out): every bill whose invoice date falls in
- * that range, for the Purchase register. With neither: just the latest 100, as the Inwarding page shows.
+ * that range, for the Purchase register. With neither: just the latest 100, which the inwarding form prefills from.
  */
 export async function GET(req: Request) {
   try {
