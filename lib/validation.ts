@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { GPI_CODE } from "./purchase";
 import type {
   AdjustStockInput,
   CreateAgentIssueInput,
@@ -267,9 +268,17 @@ export const createProductSchema = z.object({
 
 const productName = z.string().trim().min(1, "Product name is required").max(120);
 
+const newPurchaseProductSchema = z.object({
+  name: productName,
+  unitPrice: money.positive("Selling price must be greater than zero"),
+  mrp: money.positive("A new product needs its MRP"),
+  hsnCode: z.string().trim().regex(/^\d{4,8}$/, "HSN must be 4 to 8 digits"),
+  gpiCode: z.string().trim().toUpperCase().regex(GPI_CODE, "The GPI code is CIG and 7 digits, as on the bill").optional(),
+});
+
 const bulkReceiveRowSchema = z.object({
   name: productName,
-  unitPrice: money.positive("Selling price must be greater than zero").optional(),
+  newProduct: newPurchaseProductSchema.optional(),
   quantity: z.coerce.number().finite().positive("Quantity must be more than zero"),
   unit: z.enum(["M", "PACK", "PCS"]),
   total: z.coerce.number().finite().positive("Price must be greater than zero"),
@@ -297,14 +306,15 @@ export const purchaseUpdateSchema = z.object({
   knownLineIds: z.array(z.string().min(1)).max(500),
   lines: z.array(z.object({
     id: z.string().min(1).optional(),
-    productId: z.string().min(1, "Pick a product on every line"),
+    productId: z.string().min(1).optional(),
+    newProduct: newPurchaseProductSchema.optional(),
     sticksPerPack: z.coerce.number().int().positive().optional(),
     quantity: z.coerce.number().finite().positive("Quantity must be more than zero"),
     unit: z.enum(["M", "PACK", "PCS"]),
     total: z.coerce.number().finite().positive("Price must be greater than zero"),
     gstRate: z.coerce.number().finite().min(0).max(100),
     mrp: money.positive("MRP must be greater than zero").optional(),
-  })).min(1).max(500),
+  }).refine((l) => !!l.productId !== !!l.newProduct, "Pick a product on every line")).min(1).max(500),
 }) satisfies z.ZodType<PurchaseUpdateInput, z.ZodTypeDef, unknown>;
 
 const bulkRateRowSchema = z.object({

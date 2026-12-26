@@ -14,6 +14,8 @@ export interface ParsedBillLine {
   /** Set for lines read by item code: the bill's own quantity in M, and the pack size. */
   milles?: number;
   sticksPerPack?: number;
+  /** Set when the line's item code is on no product yet. */
+  gpiCode?: string;
   /** Set when the quantity or match is a guess a person should double-check. */
   note?: string;
 }
@@ -195,7 +197,8 @@ export function parseBill(text: string, catalogue: string[], aliases: Record<str
       const alias = aliases[code];
       const milles = millesIn(line);
       if (!alias) {
-        out.warnings.push(`Item code ${code}${milles !== null ? ` (${milles} M)` : ""} isn't in the bill mapping, so it is NOT in the list — add the code to the mapping, or enter this line by hand.`);
+        out.warnings.push(`GPI code ${code}${milles !== null ? ` (${milles} M)` : ""} is not on any product, so it is set up below as a new one: check the code and fill in the rest, or pick the product it is.`);
+        out.lines.push({ billText: line.slice(0, 80), productName: null, quantity: 0, milles: milles ?? undefined, gpiCode: code });
         continue;
       }
       if (milles === null) {

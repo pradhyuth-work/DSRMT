@@ -10,6 +10,7 @@ import type { TaxMode } from "@/lib/gst";
 import { ApiRequestError, api } from "./api-client";
 import { Alert } from "./ui";
 import { Combobox } from "./Combobox";
+import { NEW_PRODUCT, NewProductFields, blankProduct, newProductPayload, newProductReady, type NewProductForm } from "./NewProductFields";
 import { parseBill } from "@/lib/bill-parse";
 
 /**
@@ -19,7 +20,8 @@ import { parseBill } from "@/lib/bill-parse";
 interface GridRow {
   key: number;
   name: string;
-  unitPrice: string;
+  /** Filled in when the row is a product that isn't in the list yet. */
+  fresh: NewProductForm | null;
   quantity: string;
   unit: QtyUnit;
   price: string | null;
@@ -31,7 +33,7 @@ interface GridRow {
 
 let nextKey = 1;
 const emptyRow = (patch: Partial<GridRow> = {}): GridRow => ({
-  key: nextKey++, name: "", unitPrice: "", quantity: "", unit: "M", price: null, sticksPerPack: "", hsnCode: "", gstRate: "", mrp: "", ...patch,
+  key: nextKey++, name: "", fresh: null, quantity: "", unit: "M", price: null, sticksPerPack: "", hsnCode: "", gstRate: "", mrp: "", ...patch,
 });
 
 /** EXCLUSIVE_MRP is saved as EXCLUSIVE with an MRP on each line. */
@@ -49,8 +51,6 @@ const ALIAS_PACK = new Map(Object.values(BILL_ALIASES).map((a) => [a.product.tri
 
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 
-/** Sentinel <select> value meaning "type a brand-new product name instead of picking one". */
-const NEW_PRODUCT = "__new__";
 /** Sentinel supplier-picker value meaning "type a brand-new supplier instead of picking one". */
 const NEW_SUPPLIER = "__new__";
 
@@ -71,7 +71,6 @@ export default function BulkReceiveModal({
   const productByName = useMemo(() => new Map(products.map((p) => [p.name.trim().toLowerCase(), p])), [products]);
   const sortedSuppliers = useMemo(() => [...suppliers].sort((a, b) => a.name.localeCompare(b.name)), [suppliers]);
   const supplierById = useMemo(() => new Map(suppliers.map((s) => [s.id, s])), [suppliers]);
-  const [newProductKeys, setNewProductKeys] = useState<Set<number>>(new Set());
   const [rows, setRows] = useState<GridRow[]>([emptyRow()]);
   // "" = nothing picked yet (defaults, once suppliers/purchases load, to whichever supplier
   // the last bill used); NEW_SUPPLIER reveals the name/GSTIN inputs below for a fresh one.
@@ -151,7 +150,9 @@ export default function BulkReceiveModal({
               : "Loading the reader… the first time takes a moment.",
         ),
       );
-      const result = parseBill(text, products.map((p) => p.name));
+      // Codes saved with products added here come on top of the built-in list.
+      const saved = Object.fromEntries((await api.gpiCodes().catch(() => [])).flatMap((c) => (c.sticksPerPack ? [[c.code, { product: c.product, sticksPerPack: c.sticksPerPack }]] : [])));
+      const result = parseBill(text, products.map((p) => p.name), { ...BILL_ALIASES, ...saved });
       if (confidence !== null && confidence < 70) {
         result.warnings.unshift(
           "This photo is hard to read (small, blurry or too dense), so quantities may be wrong or missing. A PDF of the bill, or a closer straight-on photo, reads much better.",
@@ -161,22 +162,20 @@ export default function BulkReceiveModal({
         setScanNotes(result.warnings);
         return;
       }
-      const newKeys = new Set<number>();
       const notes = [...result.warnings];
       const filled: GridRow[] = result.lines.map((l) => {
         const row = emptyRow({
-          name: l.productName ?? l.billText,
-          quantity: String(l.milles ?? l.quantity),
-          unit: l.milles === undefined ? "PACK" : "M",
+          name: l.productName ?? "",
+          fresh: l.productName ? null : { ...blankProduct, name: l.gpiCode ? "" : l.billText, gpiCode: l.gpiCode ?? "" },
+          quantity: l.gpiCode && l.milles === undefined ? "" : String(l.milles ?? l.quantity),
+          unit: l.milles === undefined && !l.gpiCode ? "PACK" : "M",
           sticksPerPack: l.sticksPerPack ? String(l.sticksPerPack) : "",
         });
         if (!l.productName) {
-          newKeys.add(row.key);
-          notes.push(`"${l.billText}" didn't match an existing product — pick the right product in its row, or give it a selling price to add it as new.`);
+          if (!l.gpiCode) notes.push(`"${l.billText}" didn't match an existing product — pick the right product in its row, or fill in its details to add it as new.`);
         } else if (l.note) notes.push(`${l.productName}: ${l.note}`);
         return row;
       });
-      setNewProductKeys(newKeys);
       setRows(filled);
       if (result.invoiceNumber) setInvoiceNo(result.invoiceNumber);
       if (result.invoiceDate) setInvoiceDate(result.invoiceDate.split("-").reverse().join("-"));
@@ -195,20 +194,29 @@ export default function BulkReceiveModal({
   const update = (key: number, patch: Partial<GridRow>) =>
     setRows((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)));
 
+  /** A row for a product that isn't in the list, in place of the last row if that is still empty. */
+  const addNewProduct = () =>
+    setRows((prev) => {
+      const last = prev[prev.length - 1];
+      const empty = last && !last.name && !last.fresh && !last.quantity.trim();
+      return [...(empty ? prev.slice(0, -1) : prev), emptyRow({ fresh: blankProduct })];
+    });
+
   /** The row with the product's saved values filled into whatever was left blank. */
   function resolve(r: GridRow) {
-    const p = productByName.get(r.name.trim().toLowerCase());
-    const sticks = r.sticksPerPack || String(p?.sticksPerPack ?? ALIAS_PACK.get(r.name.trim().toLowerCase()) ?? "");
+    const name = r.fresh ? r.fresh.name : r.name;
+    const p = r.fresh ? undefined : productByName.get(name.trim().toLowerCase());
+    const sticks = r.sticksPerPack || String(p?.sticksPerPack ?? ALIAS_PACK.get(name.trim().toLowerCase()) ?? "");
     const hsn = r.hsnCode || (p?.hsnCode ?? "");
     const rate = r.gstRate || String(p?.gstRate ?? 40);
-    const mrp = r.mrp || String(p?.mrp ?? lastMrps.get(r.name.trim().toLowerCase()) ?? "");
+    const mrp = r.mrp || String(p?.mrp ?? lastMrps.get(name.trim().toLowerCase()) ?? "");
     const quantity = Number(r.quantity);
     // Piece items (Imli, Lemon) are always in pcs; everything else in M or packs.
-    const piece = isPieceItem(r.name);
+    const piece = isPieceItem(name);
     const unit: QtyUnit = piece ? "PCS" : r.unit;
     const stickCount = piece ? 1 : Number(sticks);
     const packs = quantity > 0 && stickCount >= 1 ? convertQty(quantity, unit, stickCount).packs : null;
-    const last = lastRates.get(r.name.trim().toLowerCase());
+    const last = lastRates.get(name.trim().toLowerCase());
     const suggested = last ? totalAtRate(last.rate, quantity, unit, stickCount) : null;
     const price = r.price ?? (suggested === null ? "" : String(suggested));
     // Piece items are taxed on their price even on a cigarette bill.
@@ -216,15 +224,14 @@ export default function BulkReceiveModal({
     const figures = needsMrp && !(Number(mrp) > 0) ? null : purchaseLine({
       mode: priceMode, quantity, unit, sticksPerPack: stickCount, total: Number(price), gstRate: Number(rate), mrp: needsMrp ? Number(mrp) : null,
     });
-    return { piece, unit, needsMrp, last, price, stickCount, sticks, hsn, rate, mrp, packs, figures };
+    return { name: name.trim(), piece, unit, needsMrp, last, price, stickCount, sticks, hsn, rate, mrp, packs, figures };
   }
 
-  const isNewRow = (r: GridRow) => newProductKeys.has(r.key);
-  const filledRows = rows.filter((r) => r.name.trim() || r.quantity.trim() || r.price?.trim());
+  const filledRows = rows.filter((r) => r.name.trim() || r.fresh || r.quantity.trim() || r.price?.trim());
   const resolved = filledRows.map((r) => resolve(r));
   const ready =
     filledRows.length > 0 &&
-    filledRows.every((r, i) => r.name.trim() && resolved[i].figures && /^\d{4,8}$/.test(resolved[i].hsn.trim()) && (!isNewRow(r) || Number(r.unitPrice) > 0));
+    filledRows.every((r, i) => resolved[i].name && resolved[i].figures && /^\d{4,8}$/.test(resolved[i].hsn.trim()) && (!r.fresh || newProductReady(r.fresh, resolved[i].mrp, resolved[i].hsn)));
   const headerReady = supplier.name.trim() && supplier.gstin.trim().length === 15 && typedNo && invoiceDate && !duplicate;
   const total = (pick: (f: { taxable: number; tax: number; amount: number }) => number) =>
     round2(resolved.reduce((sum, x) => sum + (x.figures ? pick(x.figures) : 0), 0));
@@ -236,8 +243,8 @@ export default function BulkReceiveModal({
     setSummary(null);
     try {
       const payloadRows: BulkReceiveRow[] = filledRows.map((r, i) => ({
-        name: r.name.trim(),
-        unitPrice: isNewRow(r) ? Number(r.unitPrice) : undefined,
+        name: resolved[i].name,
+        newProduct: r.fresh ? newProductPayload(r.fresh, resolved[i].mrp, resolved[i].hsn) : undefined,
         quantity: Number(r.quantity),
         unit: resolved[i].unit,
         total: Number(resolved[i].price),
@@ -251,7 +258,6 @@ export default function BulkReceiveModal({
       });
       // Clear the bill so a second tap can't post it again.
       setRows([emptyRow()]);
-      setNewProductKeys(new Set());
       setInvoiceNo("");
       setInvoiceDate("");
       setScanNotes([]);
@@ -357,7 +363,7 @@ export default function BulkReceiveModal({
 
       <p className="text-xs text-muted-foreground">
         Choose whether each quantity is in <b>M</b> (1,000 sticks) or <b>packs</b>. Price is the <b>total for that quantity</b>; it fills in from the product&apos;s last bill and you can change it. Imli and Lemon are in <b>pcs</b>.
-        Choose <b>+ New product…</b> only for a product that isn't in Inventory yet — then a selling price is required.
+        For a product that isn't in Inventory yet, use <b>New product</b> and give its GPI code, HSN, MRP and selling price; it is added when you save the bill.
       </p>
 
       <div className="space-y-3">
@@ -377,17 +383,11 @@ export default function BulkReceiveModal({
                   <select
                     className="input py-1"
                     aria-label="Product"
-                    value={isNewRow(r) ? NEW_PRODUCT : (productByName.get(r.name.trim().toLowerCase())?.name ?? "")}
+                    value={r.fresh ? NEW_PRODUCT : (productByName.get(r.name.trim().toLowerCase())?.name ?? "")}
                     onChange={(e) => {
                       const v = e.target.value;
-                      setNewProductKeys((prev) => {
-                        const next = new Set(prev);
-                        if (v === NEW_PRODUCT) next.add(r.key);
-                        else next.delete(r.key);
-                        return next;
-                      });
                       // A different product brings its own pack size, HSN, rate and MRP.
-                      update(r.key, { name: v === NEW_PRODUCT ? "" : v, unitPrice: "", sticksPerPack: "", hsnCode: "", gstRate: "", mrp: "", price: null });
+                      update(r.key, { name: v === NEW_PRODUCT ? "" : v, fresh: v === NEW_PRODUCT ? blankProduct : null, sticksPerPack: "", hsnCode: "", gstRate: "", mrp: "", price: null });
                     }}
                   >
                     <option value="">Select product…</option>
@@ -396,9 +396,6 @@ export default function BulkReceiveModal({
                     ))}
                     <option value={NEW_PRODUCT}>+ New product…</option>
                   </select>
-                  {isNewRow(r) && (
-                    <input className="input mt-1 py-1" value={r.name} onChange={(e) => update(r.key, { name: e.target.value })} placeholder="New product name" />
-                  )}
                 </div>
                 <button
                   type="button"
@@ -410,6 +407,7 @@ export default function BulkReceiveModal({
                   <Trash2 className="h-4 w-4" />
                 </button>
               </div>
+              {r.fresh && <NewProductFields value={r.fresh} onChange={(fresh) => update(r.key, { fresh })} />}
               {/* Quantity (with its unit in a fixed-width column) and the total price share one line; the rest sit below. */}
               <div className="grid gap-2 sm:grid-cols-2">
                 <div className="min-w-0">
@@ -430,8 +428,7 @@ export default function BulkReceiveModal({
                 {!x.piece && field("Sticks per pack", x.sticks, "sticksPerPack", "numeric")}
                 {field("HSN", x.hsn, "hsnCode", "numeric")}
                 {field("GST %", x.rate, "gstRate")}
-                {x.needsMrp && field(x.piece ? "MRP per pc" : "MRP per pack", x.mrp, "mrp")}
-                {isNewRow(r) && field("Selling price", r.unitPrice, "unitPrice")}
+                {(x.needsMrp || r.fresh) && field(x.piece ? "MRP per pc" : "MRP per pack", x.mrp, "mrp")}
               </div>
               <p className="text-xs text-muted-foreground">
                 {x.figures
@@ -447,9 +444,14 @@ export default function BulkReceiveModal({
           );
         })}
       </div>
-      <button type="button" className="btn btn-secondary" onClick={() => setRows((prev) => [...prev, emptyRow()])}>
-        <Plus className="h-4 w-4" /> Add row
-      </button>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="btn btn-secondary" onClick={() => setRows((prev) => [...prev, emptyRow()])}>
+          <Plus className="h-4 w-4" /> Add row
+        </button>
+        <button type="button" className="btn btn-secondary" onClick={addNewProduct}>
+          <Plus className="h-4 w-4" /> New product
+        </button>
+      </div>
 
       <dl className="grid grid-cols-3 gap-2 rounded-lg border border-border p-3 text-center text-sm">
         <div><dt className="text-xs text-muted-foreground">{billMode === "EXCLUSIVE_MRP" ? "GST value on MRP" : "Taxable"}</dt><dd className="font-semibold tabular-nums">{formatMoney(total((f) => f.taxable))}</dd></div>

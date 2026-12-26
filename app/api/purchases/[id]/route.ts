@@ -4,6 +4,7 @@ import { HttpError, TRANSACTION_TIMEOUT_MS, errorResponse, parseBody } from "@/l
 import { authorize } from "@/lib/auth";
 import { purchaseUpdateSchema } from "@/lib/validation";
 import { financialYear, purchaseLine } from "@/lib/purchase";
+import { createPurchasedProduct } from "@/lib/gpi-codes";
 
 /**
  * Removes a wrongly entered supplier bill: its packs come back out of stock (logged as an adjustment)
@@ -34,7 +35,7 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
 
 /**
  * Corrects a saved supplier bill: supplier, invoice number and date, price mode, and the lines.
- * Lines can be changed (including the product), added or removed. Stock moves by the difference in packs for
+ * Lines can be changed (including the product), added or removed, and a line can bring a product that is not in the list yet. Stock moves by the difference in packs for
  * each product, logged as an adjustment; refused when stock has already gone below what the corrected bill
  * would leave. Admin only.
  */
@@ -67,13 +68,21 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
       });
       if (clash) throw new HttpError(409, `Bill ${input.invoiceNo} from this supplier is already inwarded`);
 
-      const ids = [...new Set([...input.lines.map((l) => l.productId), ...purchase.lines.map((l) => l.productId)])];
+      const lines: (Omit<(typeof input.lines)[number], "productId"> & { productId: string })[] = [];
+      for (const l of input.lines) {
+        const productId = l.newProduct
+          ? (await createPurchasedProduct(tx, { ...l.newProduct, gstRate: l.gstRate, sticksPerPack: l.unit === "PCS" ? undefined : l.sticksPerPack })).id
+          : l.productId!;
+        lines.push({ ...l, productId });
+      }
+
+      const ids = [...new Set([...lines.map((l) => l.productId), ...purchase.lines.map((l) => l.productId)])];
       const products = new Map(
         (await tx.product.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, hsnCode: true, sticksPerPack: true } })).map((p) => [p.id, p]),
       );
 
       const errors: { row: number; error: string }[] = [];
-      const edits = input.lines.flatMap((x, i) => {
+      const edits = lines.flatMap((x, i) => {
         const row = i + 1;
         const product = products.get(x.productId);
         if (!product) {

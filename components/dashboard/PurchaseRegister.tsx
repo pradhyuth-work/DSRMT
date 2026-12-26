@@ -9,6 +9,7 @@ import { ApiRequestError, api } from "./api-client";
 import { Alert, EmptyState, Modal, PAGE_SIZE, Pagination, usePagination, Skeleton } from "./ui";
 import { DateRangeFilter, type DateRange } from "./date-range";
 import { Tiles } from "./billing-ui";
+import { NEW_PRODUCT, NewProductFields, blankProduct, newProductPayload, newProductReady, type NewProductForm } from "./NewProductFields";
 
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 const dmy = (iso: string) => iso.split("-").reverse().join("-");
@@ -156,10 +157,11 @@ export default function PurchaseRegister({ products, onSaved }: { products: Prod
   );
 }
 
-interface LineForm { key: string; id?: string; productId: string; sticksPerPack: string; quantity: string; unit: QtyUnit; total: string; gstRate: string; mrp: string }
+/** productId is NEW_PRODUCT while `fresh` (and hsn) describe a product not in the list yet. */
+interface LineForm { key: string; id?: string; productId: string; fresh: NewProductForm; hsn: string; sticksPerPack: string; quantity: string; unit: QtyUnit; total: string; gstRate: string; mrp: string }
 
 let newLineNo = 0;
-const blankLine = (): LineForm => ({ key: `new-${++newLineNo}`, productId: "", sticksPerPack: "", quantity: "", unit: "M", total: "", gstRate: "40", mrp: "" });
+const blankLine = (): LineForm => ({ key: `new-${++newLineNo}`, productId: "", fresh: blankProduct, hsn: "", sticksPerPack: "", quantity: "", unit: "M", total: "", gstRate: "40", mrp: "" });
 
 /** Edit dialog for one saved bill. Figures shown are worked out live with the same rules the server uses. */
 function EditBill({ bill, products, onClose, onSaved }: { bill: PurchaseDTO; products: ProductDTO[]; onClose: () => void; onSaved: () => Promise<void> }) {
@@ -169,7 +171,7 @@ function EditBill({ bill, products, onClose, onSaved }: { bill: PurchaseDTO; pro
   const [invoiceDate, setInvoiceDate] = useState(bill.invoiceDate);
   const [mode, setMode] = useState(bill.priceMode);
   const [lines, setLines] = useState<LineForm[]>(() => bill.lines.map((l) => ({
-    key: l.id, id: l.id, productId: l.productId, sticksPerPack: String(l.sticksPerPack), quantity: String(l.quantity), unit: l.quantityUnit,
+    key: l.id, id: l.id, productId: l.productId, fresh: blankProduct, hsn: "", sticksPerPack: String(l.sticksPerPack), quantity: String(l.quantity), unit: l.quantityUnit,
     total: String(totalAtRate(ratePerBase(l), l.quantity, l.quantityUnit, l.sticksPerPack) ?? ""), gstRate: String(l.gstRate), mrp: l.mrp ? String(l.mrp) : "",
   })));
   const [saving, setSaving] = useState(false);
@@ -184,7 +186,7 @@ function EditBill({ bill, products, onClose, onSaved }: { bill: PurchaseDTO; pro
     const p = productById.get(productId);
     const piece = isPieceItem(p?.name ?? "");
     set(line.key, {
-      productId,
+      productId, fresh: blankProduct, hsn: "",
       sticksPerPack: String(saved?.sticksPerPack ?? p?.sticksPerPack ?? ""),
       unit: saved?.quantityUnit ?? (piece ? "PCS" : line.unit === "PCS" ? "M" : line.unit),
       gstRate: String(saved?.gstRate ?? p?.gstRate ?? 40),
@@ -192,10 +194,19 @@ function EditBill({ bill, products, onClose, onSaved }: { bill: PurchaseDTO; pro
     });
   }
 
+  /** A new product's name decides whether it goes by the piece. */
+  const setFresh = (l: LineForm, fresh: NewProductForm) =>
+    set(l.key, { fresh, unit: isPieceItem(fresh.name) ? "PCS" : l.unit === "PCS" ? "M" : l.unit });
+  const isNew = (l: LineForm) => l.productId === NEW_PRODUCT;
+  // A new product always gives its MRP. It only sets this line's GST where the bill works GST on MRP.
+  const plainExclusive = bill.lines.length > 0 && bill.lines.every((l) => !l.mrp);
+  const lineMrp = (l: LineForm) =>
+    mode === "INCLUSIVE" || (mode === "EXCLUSIVE" && isNew(l) && (plainExclusive || l.unit === "PCS")) ? null : Number(l.mrp) || null;
+
   const figures = lines.map((l) => l.productId ? purchaseLine({
-    mode, quantity: Number(l.quantity), unit: l.unit, sticksPerPack: l.unit === "PCS" ? 1 : Number(l.sticksPerPack), total: Number(l.total), gstRate: Number(l.gstRate), mrp: mode === "INCLUSIVE" ? null : Number(l.mrp) || null,
+    mode, quantity: Number(l.quantity), unit: l.unit, sticksPerPack: l.unit === "PCS" ? 1 : Number(l.sticksPerPack), total: Number(l.total), gstRate: Number(l.gstRate), mrp: lineMrp(l),
   }) : null);
-  const allOk = lines.length > 0 && figures.every(Boolean);
+  const allOk = lines.length > 0 && figures.every(Boolean) && lines.every((l) => !isNew(l) || newProductReady(l.fresh, l.mrp, l.hsn));
   const amount = round2(figures.reduce((a, f) => a + (f?.amount ?? 0), 0));
 
   async function save() {
@@ -205,7 +216,7 @@ function EditBill({ bill, products, onClose, onSaved }: { bill: PurchaseDTO; pro
       const input: PurchaseUpdateInput = {
         supplierName, supplierGstin, invoiceNo, invoiceDate, priceMode: mode,
         knownLineIds: bill.lines.map((l) => l.id),
-        lines: lines.map((l) => ({ id: l.id, productId: l.productId, sticksPerPack: l.unit === "PCS" ? undefined : Number(l.sticksPerPack), quantity: Number(l.quantity), unit: l.unit, total: Number(l.total), gstRate: Number(l.gstRate), ...(mode !== "INCLUSIVE" && Number(l.mrp) > 0 ? { mrp: Number(l.mrp) } : {}) })),
+        lines: lines.map((l) => ({ id: l.id, ...(isNew(l) ? { newProduct: newProductPayload(l.fresh, l.mrp, l.hsn) } : { productId: l.productId }), sticksPerPack: l.unit === "PCS" ? undefined : Number(l.sticksPerPack), quantity: Number(l.quantity), unit: l.unit, total: Number(l.total), gstRate: Number(l.gstRate), ...((lineMrp(l) ?? 0) > 0 ? { mrp: lineMrp(l)! } : {}) })),
       };
       await api.updatePurchase(bill.id, input);
       await onSaved();
@@ -238,9 +249,9 @@ function EditBill({ bill, products, onClose, onSaved }: { bill: PurchaseDTO; pro
         <div className="space-y-3">
           {lines.map((l, i) => {
             const p = productById.get(l.productId);
-            const name = p?.name ?? bill.lines.find((x) => x.id === l.id)?.productName ?? "";
+            const name = isNew(l) ? l.fresh.name : p?.name ?? bill.lines.find((x) => x.id === l.id)?.productName ?? "";
             const label = name || `line ${i + 1}`;
-            const field = (text: string, key: "quantity" | "total" | "gstRate" | "mrp" | "sticksPerPack") => (
+            const field = (text: string, key: "quantity" | "total" | "gstRate" | "mrp" | "sticksPerPack" | "hsn") => (
               <label className="min-w-0">
                 <span className="label">{text}</span>
                 <input aria-label={`${text} of ${label}`} className="input py-1" inputMode="decimal" value={l[key]} onChange={(e) => set(l.key, { [key]: e.target.value })} />
@@ -252,13 +263,15 @@ function EditBill({ bill, products, onClose, onSaved }: { bill: PurchaseDTO; pro
                   <span className="w-6 shrink-0 text-sm font-semibold tabular-nums text-muted-foreground">{i + 1}.</span>
                   <select aria-label={`Product on line ${i + 1}`} className="input min-w-0 flex-1 py-1" value={l.productId} onChange={(e) => pickProduct(l, e.target.value)}>
                     <option value="">Select product…</option>
-                    {l.productId && !p && <option value={l.productId}>{name}</option>}
+                    {l.productId && !p && !isNew(l) && <option value={l.productId}>{name}</option>}
                     {products.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                    <option value={NEW_PRODUCT}>+ New product…</option>
                   </select>
                   <button type="button" className="rounded p-1.5 text-muted-foreground hover:bg-danger hover:text-danger-foreground" onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))} aria-label={`Remove ${label}`}>
                     <Trash2 className="h-4 w-4" />
                   </button>
                 </div>
+                {isNew(l) && <NewProductFields value={l.fresh} onChange={(fresh) => setFresh(l, fresh)} />}
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                   {field("Qty", "quantity")}
                   <label className="min-w-0">
@@ -269,7 +282,8 @@ function EditBill({ bill, products, onClose, onSaved }: { bill: PurchaseDTO; pro
                   </label>
                   {field("Price (total)", "total")}
                   {field("GST %", "gstRate")}
-                  {mode !== "INCLUSIVE" && field("MRP/pack", "mrp")}
+                  {(mode !== "INCLUSIVE" || isNew(l)) && field("MRP/pack", "mrp")}
+                  {isNew(l) && field("HSN", "hsn")}
                   {l.productId && l.unit !== "PCS" && !p?.sticksPerPack && !bill.lines.some((x) => x.id === l.id && x.productId === l.productId) && field("Sticks per pack", "sticksPerPack")}
                 </div>
                 <p className="text-right text-sm tabular-nums">
@@ -278,9 +292,14 @@ function EditBill({ bill, products, onClose, onSaved }: { bill: PurchaseDTO; pro
               </div>
             );
           })}
-          <button type="button" className="btn btn-secondary w-full" onClick={() => setLines((ls) => [...ls, blankLine()])}>
-            <Plus className="h-4 w-4" /> Add product
-          </button>
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" className="btn btn-secondary" onClick={() => setLines((ls) => [...ls, blankLine()])}>
+              <Plus className="h-4 w-4" /> Add product
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={() => setLines((ls) => [...ls, { ...blankLine(), productId: NEW_PRODUCT }])}>
+              <Plus className="h-4 w-4" /> New product
+            </button>
+          </div>
           <p className="text-right text-sm font-semibold tabular-nums">Bill total {formatMoney(amount)}</p>
         </div>
         <p className="text-xs text-muted-foreground">Stock moves by the change in packs of each product. Nothing changes until you save.</p>

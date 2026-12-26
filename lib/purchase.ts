@@ -4,6 +4,8 @@ import { computeLine, evenTax, type TaxMode } from "@/lib/gst";
 /** Purchase-line arithmetic, shared by the inwarding form and the server so both show the same figures. */
 
 export type QtyUnit = "M" | "PACK" | "PCS";
+/** A GPI brand code as printed on its bills, e.g. CIG0002051. */
+export const GPI_CODE = /^CIG\d{7}$/;
 /** 1 M = 1000 sticks. */
 const STICKS_PER_M = 1000;
 

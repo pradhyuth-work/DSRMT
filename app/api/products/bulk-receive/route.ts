@@ -3,8 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { HttpError, errorResponse, parseBody } from "@/lib/api";
 import { authorize } from "@/lib/auth";
 import { bulkReceiveSchema } from "@/lib/validation";
-import { round2 } from "@/lib/money";
-import { reserveProductCode } from "@/lib/product-codes";
+import { createPurchasedProduct } from "@/lib/gpi-codes";
 import { financialYear, purchaseLine } from "@/lib/purchase";
 import { purchaseEntryNos } from "@/lib/purchase-entry";
 import type { BulkReceiveResponse, BulkReceiveResultRow } from "@/lib/types";
@@ -15,7 +14,7 @@ const nameKey = (name: string) => name.trim().toLowerCase();
  * Inwarding one supplier bill (typed, CSV or scanned: all post the same shape here). Admin only.
  *
  * Saves the bill with its prices and tax (for the purchase GST reports) and adds the packs (or pieces) to stock.
- * Each row tops up the product of that name (case-insensitive) or creates it. All rows are checked
+ * Each row tops up the product of that name (case-insensitive), or adds the new product it describes. All rows are checked
  * first; if any has a problem, nothing is written.
  */
 export async function POST(req: Request) {
@@ -50,10 +49,11 @@ export async function POST(req: Request) {
         if (!f) {
           errors.push({ row, error: priceMode === "MRP" && !r.mrp ? "Enter the MRP per pack" : "The quantity doesn't come to a whole number of packs or pieces" });
         } else figures[i] = f;
-        if (existingByName.has(nameKey(r.name))) return;
-        if (r.unitPrice === undefined) {
-          errors.push({ row, error: `"${r.name}" isn't an existing product — give a selling price to create it, or check the spelling` });
+        if (!r.newProduct) {
+          if (!existingByName.has(nameKey(r.name))) errors.push({ row, error: `"${r.name}" isn't in the product list: pick a product, or choose + New product` });
+          return;
         }
+        if (existingByName.has(nameKey(r.name))) errors.push({ row, error: `"${r.name}" is already in the product list: pick it there instead` });
         const earlier = newNames.get(nameKey(r.name));
         if (earlier) errors.push({ row, error: `"${r.name}" is already used earlier in this bill (row ${earlier})` });
         else newNames.set(nameKey(r.name), row);
@@ -66,18 +66,11 @@ export async function POST(req: Request) {
       const lines = [];
       for (const [i, r] of rows.entries()) {
         const f = figures[i];
-        const existing = existingByName.get(nameKey(r.name));
+        const existing = r.newProduct ? undefined : existingByName.get(nameKey(r.name));
         // Piece items have no pack size to remember.
         const sticks = r.unit === "PCS" ? undefined : r.sticksPerPack;
-        const product = existing
-          ? await tx.product.update({ where: { id: existing.id }, data: { stockQty: { increment: f.packs }, sticksPerPack: sticks } })
-          : await tx.product.create({
-              data: {
-                productCode: await reserveProductCode(tx, undefined), name: r.name, unitPrice: round2(r.unitPrice!), stockQty: f.packs,
-                sticksPerPack: sticks, hsnCode: r.hsnCode, gstRate: r.gstRate, mrp: r.mrp ?? null,
-                uqc: r.unit === "PCS" ? "PCS" : undefined,
-              },
-            });
+        const { id } = existing ?? (await createPurchasedProduct(tx, { ...r.newProduct!, gstRate: r.gstRate, sticksPerPack: sticks }));
+        const product = await tx.product.update({ where: { id }, data: { stockQty: { increment: f.packs }, sticksPerPack: sticks } });
         await tx.stockMovement.create({
           data: { productId: product.id, change: f.packs, type: "RECEIVE", reason: existing ? "Purchase" : "Purchase — new product", supplierRef, staffId: user.id },
         });

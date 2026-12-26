@@ -624,11 +624,29 @@ export interface CreateProductInput {
   productCode?: number;
 }
 
-export interface BulkReceiveRow {
-  /** Matched case-insensitively against existing product names: a match restocks it, no match creates a new product. */
+/** A product that isn't in the list yet, described on a purchase line. GST % and pack size come from the line. */
+export interface NewPurchaseProduct {
   name: string;
-  /** Selling price; required only when a new product is created. */
-  unitPrice?: number;
+  /** Selling price. */
+  unitPrice: number;
+  mrp: number;
+  hsnCode: string;
+  /** GPI brand code (CIG + 7 digits), so the next uploaded bill finds the product. */
+  gpiCode?: string;
+}
+
+/** A GPI code saved with a product. */
+export interface GpiCodeDTO {
+  code: string;
+  product: string;
+  sticksPerPack: number | null;
+}
+
+export interface BulkReceiveRow {
+  /** Matched case-insensitively against existing product names, unless newProduct is given. */
+  name: string;
+  /** Adds this product with the bill. */
+  newProduct?: NewPurchaseProduct;
   quantity: number;
   /** "M" = thousands of sticks; "PCS" for items bought by the piece. */
   unit: "M" | "PACK" | "PCS";
@@ -686,7 +704,8 @@ export interface PurchaseUpdateInput {
   invoiceDate: string;
   priceMode: "MRP" | "INCLUSIVE" | "EXCLUSIVE";
   knownLineIds: string[];
-  lines: { id?: string; productId: string; sticksPerPack?: number; quantity: number; unit: "M" | "PACK" | "PCS"; total: number; gstRate: number; mrp?: number }[];
+  /** newProduct stands in for productId when the product is not in the list yet. */
+  lines: { id?: string; productId?: string; newProduct?: NewPurchaseProduct; sticksPerPack?: number; quantity: number; unit: "M" | "PACK" | "PCS"; total: number; gstRate: number; mrp?: number }[];
 }
 
 export interface BulkReceiveResultRow {
