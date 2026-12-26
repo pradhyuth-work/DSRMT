@@ -14,8 +14,10 @@ export interface ParsedBillLine {
   /** Set for lines read by item code: the bill's own quantity in M, and the pack size. */
   milles?: number;
   sticksPerPack?: number;
-  /** Set when the line's item code is on no product yet. */
+  /** Set when no product here has the line's item code, with what the bill says about the new one. */
   gpiCode?: string;
+  newName?: string;
+  hsn?: string;
   /** Set when the quantity or match is a guess a person should double-check. */
   note?: string;
 }
@@ -160,11 +162,17 @@ function codeIn(line: string): string | null {
   return m ? "CIG" + m[0].slice(3).replace(/[OD]/gi, "0") : null;
 }
 
+/** A quantity in M. GPI prints less than one without the zero: ".6". */
+const QTY = String.raw`(\d{1,4}(?:\.\d{1,3})?|\.\d{1,3})`;
+const BEFORE_M = new RegExp(String.raw`(?<![\d.])${QTY}\s+M(?![A-Za-z0-9])`);
+const AFTER_HSN = new RegExp(String.raw`\b\d{8}\b\s+${QTY}(?![\d.])`);
+const hsnIn = (line: string) => line.match(/(?<![A-Za-z0-9])\d{8}(?![A-Za-z0-9])/)?.[0];
+
 /** Quantity on a supplier bill is in M (thousands of sticks): the figure before the "M" unit, else the one after the HSN code. */
 function millesIn(line: string): number | null {
-  const m = line.match(/(?<![\d.])(\d{1,4}(?:\.\d{1,3})?)\s+M(?![A-Za-z0-9])/);
+  const m = line.match(BEFORE_M);
   if (m) return Number(m[1]);
-  const h = line.match(/\b\d{8}\b\s+(\d{1,4}(?:\.\d{1,3})?)(?![\d.])/);
+  const h = line.match(AFTER_HSN);
   return h ? Number(h[1]) : null;
 }
 
@@ -198,7 +206,7 @@ export function parseBill(text: string, catalogue: string[], aliases: Record<str
       const milles = millesIn(line);
       if (!alias) {
         out.warnings.push(`GPI code ${code}${milles !== null ? ` (${milles} M)` : ""} is not on any product, so it is set up below as a new one: check the code and fill in the rest, or pick the product it is.`);
-        out.lines.push({ billText: line.slice(0, 80), productName: null, quantity: 0, milles: milles ?? undefined, gpiCode: code });
+        out.lines.push({ billText: line.slice(0, 80), productName: null, quantity: 0, milles: milles ?? undefined, gpiCode: code, hsn: hsnIn(line) });
         continue;
       }
       if (milles === null) {
@@ -214,9 +222,12 @@ export function parseBill(text: string, catalogue: string[], aliases: Record<str
       const notes: string[] = [];
       if (Math.abs(exact - packs) > 0.01) notes.push(`${milles} M is ${exact.toFixed(2)} packs — rounded to ${packs}; check the quantity.`);
       if (alias.check) notes.push(alias.check);
+      const productName = resolveAlias(alias, cands);
+      if (!productName) out.warnings.push(`${alias.product} (${code}) isn't in the product list, so it is set up below as a new one: fill in the rest, or pick the product it is.`);
       out.lines.push({
+        ...(productName ? {} : { gpiCode: code, newName: alias.product, hsn: hsnIn(line) }),
         billText: `${alias.product} · ${code} · ${milles} M`,
-        productName: resolveAlias(alias, cands),
+        productName,
         quantity: packs,
         milles,
         sticksPerPack: alias.sticksPerPack,

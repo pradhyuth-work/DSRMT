@@ -15,6 +15,7 @@
     "test:einvoice-live": "tsx scripts/test-einvoice-live.ts",
     "test:today": "tsx scripts/test-today.ts",
     "test:returns": "tsx scripts/test-returns.ts",
+    "test:bill-parse": "tsx scripts/test-bill-parse.ts",
     "test:new-product": "tsx scripts/test-new-product.ts",
     "postinstall": "prisma generate"
   },

@@ -52,6 +52,7 @@ const PRODUCT_COLUMN: Record<string, string> = {
   "Fine touch 10s": "AM",
   "FS Clove Crush 64mm 10s": "N",
   "FS Crush Tropical 10s": "O",
+  "FS Crush Mint 10s": "Q",
   "Fuse 10s": "AB",
   "Fuse 20s": "AA",
   "Lights 10s": "Z",

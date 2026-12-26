@@ -32,6 +32,7 @@ export const BILL_ALIASES: Record<string, BillAlias> = {
   CIG0002057: { product: "Red Advance 20s", sticksPerPack: 20 },
   CIG0002027: { product: "Vista Double Fusion", sticksPerPack: 20 },
   CIG0002638: { product: "FS Crush Tropical 10s", sticksPerPack: 10 },
+  CIG0002628: { product: "FS Crush Mint 10s", sticksPerPack: 10 }, // its own product, not FS Crush
   CIG0005532: { product: "Stellar CB 64mm 10s", sticksPerPack: 10 },
   CIG0005513: { product: "Stellar CB 69mm 10s", sticksPerPack: 10 },
   CIG0005526: { product: "Stellar Paan Mix 20s", sticksPerPack: 20 },

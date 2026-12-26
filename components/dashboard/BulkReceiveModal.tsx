@@ -166,10 +166,11 @@ export default function BulkReceiveModal({
       const filled: GridRow[] = result.lines.map((l) => {
         const row = emptyRow({
           name: l.productName ?? "",
-          fresh: l.productName ? null : { ...blankProduct, name: l.gpiCode ? "" : l.billText, gpiCode: l.gpiCode ?? "" },
+          fresh: l.productName ? null : { ...blankProduct, name: l.newName ?? (l.gpiCode ? "" : l.billText), gpiCode: l.gpiCode ?? "" },
           quantity: l.gpiCode && l.milles === undefined ? "" : String(l.milles ?? l.quantity),
           unit: l.milles === undefined && !l.gpiCode ? "PACK" : "M",
           sticksPerPack: l.sticksPerPack ? String(l.sticksPerPack) : "",
+          hsnCode: l.hsn ?? "",
         });
         if (!l.productName) {
           if (!l.gpiCode) notes.push(`"${l.billText}" didn't match an existing product — pick the right product in its row, or fill in its details to add it as new.`);
