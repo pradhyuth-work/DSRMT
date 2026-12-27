@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Download, Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 import type { ProductDTO, PurchaseDTO, PurchaseUpdateInput } from "@/lib/types";
+import { BILL_ALIASES } from "@/lib/bill-aliases";
 import { formatMoney, round2 } from "@/lib/money";
-import { UNIT_LABEL, isPieceItem, perLabel, purchaseLine, ratePerBase, totalAtRate, type QtyUnit } from "@/lib/purchase";
+import { UNIT_LABEL, isPieceItem, lastMrps, lastRates, perLabel, purchaseLine, ratePerBase, totalAtRate, type QtyUnit } from "@/lib/purchase";
 import { ApiRequestError, api } from "./api-client";
 import { Alert, EmptyState, Modal, PAGE_SIZE, Pagination, usePagination, Skeleton } from "./ui";
 import { DateRangeFilter, type DateRange } from "./date-range";
@@ -15,12 +16,19 @@ const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kol
 const dmy = (iso: string) => iso.split("-").reverse().join("-");
 const MODE_LABEL = { MRP: "On MRP", INCLUSIVE: "Inclusive", EXCLUSIVE: "Exclusive" } as const;
 const csvCell = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
+/** Pack size from the supplier item-code mapping, for products never inwarded with one yet. */
+const ALIAS_PACK = new Map(Object.values(BILL_ALIASES).map((a) => [a.product.trim().toLowerCase(), a.sticksPerPack]));
 
 /**
  * Purchase register, the Purchases tab of Inwarding: every supplier bill whose invoice date falls in the chosen range, with totals,
  * the lines of each bill, and Edit / Delete. Admin only (the API enforces it).
  */
-export default function PurchaseRegister({ products, onSaved }: { products: ProductDTO[]; onSaved: () => Promise<void> }) {
+export default function PurchaseRegister({ products, purchases, onSaved }: {
+  products: ProductDTO[];
+  /** Latest bills, newest first: their rates and MRPs fill in a product added or swapped while editing. */
+  purchases: PurchaseDTO[];
+  onSaved: () => Promise<void>;
+}) {
   const [range, setRange] = useState<DateRange>(() => ({ from: `${today().slice(0, 7)}-01T00:00:00.000+05:30`, to: `${today()}T23:59:59.999+05:30` }));
   const [bills, setBills] = useState<PurchaseDTO[]>([]);
   const [loading, setLoading] = useState(true);
@@ -146,7 +154,7 @@ export default function PurchaseRegister({ products, onSaved }: { products: Prod
       </div>
 
       {editing && (
-        <EditBill bill={editing} products={products} onClose={() => setEditing(null)}
+        <EditBill bill={editing} products={products} purchases={purchases} onClose={() => setEditing(null)}
           onSaved={async () => {
             setMessage({ kind: "success", text: `Bill ${editing.invoiceNo} updated; stock adjusted by the difference` });
             setEditing(null);
@@ -157,14 +165,17 @@ export default function PurchaseRegister({ products, onSaved }: { products: Prod
   );
 }
 
-/** productId is NEW_PRODUCT while `fresh` (and hsn) describe a product not in the list yet. */
-interface LineForm { key: string; id?: string; productId: string; fresh: NewProductForm; hsn: string; sticksPerPack: string; quantity: string; unit: QtyUnit; total: string; gstRate: string; mrp: string }
+/**
+ * productId is NEW_PRODUCT while `fresh` (and hsn) describe a product not in the list yet. total null means untouched, so it
+ * follows the quantity: at this bill's rate for a product already on the line, at the product's last bill's rate otherwise.
+ */
+interface LineForm { key: string; id?: string; productId: string; fresh: NewProductForm; hsn: string; sticksPerPack: string; quantity: string; unit: QtyUnit; total: string | null; gstRate: string; mrp: string }
 
 let newLineNo = 0;
-const blankLine = (): LineForm => ({ key: `new-${++newLineNo}`, productId: "", fresh: blankProduct, hsn: "", sticksPerPack: "", quantity: "", unit: "M", total: "", gstRate: "40", mrp: "" });
+const blankLine = (): LineForm => ({ key: `new-${++newLineNo}`, productId: "", fresh: blankProduct, hsn: "", sticksPerPack: "", quantity: "", unit: "M", total: null, gstRate: "40", mrp: "" });
 
 /** Edit dialog for one saved bill. Figures shown are worked out live with the same rules the server uses. */
-function EditBill({ bill, products, onClose, onSaved }: { bill: PurchaseDTO; products: ProductDTO[]; onClose: () => void; onSaved: () => Promise<void> }) {
+function EditBill({ bill, products, purchases, onClose, onSaved }: { bill: PurchaseDTO; products: ProductDTO[]; purchases: PurchaseDTO[]; onClose: () => void; onSaved: () => Promise<void> }) {
   const [supplierName, setSupplierName] = useState(bill.supplierName);
   const [supplierGstin, setSupplierGstin] = useState(bill.supplierGstin);
   const [invoiceNo, setInvoiceNo] = useState(bill.invoiceNo);
@@ -172,7 +183,7 @@ function EditBill({ bill, products, onClose, onSaved }: { bill: PurchaseDTO; pro
   const [mode, setMode] = useState(bill.priceMode);
   const [lines, setLines] = useState<LineForm[]>(() => bill.lines.map((l) => ({
     key: l.id, id: l.id, productId: l.productId, fresh: blankProduct, hsn: "", sticksPerPack: String(l.sticksPerPack), quantity: String(l.quantity), unit: l.quantityUnit,
-    total: String(totalAtRate(ratePerBase(l), l.quantity, l.quantityUnit, l.sticksPerPack) ?? ""), gstRate: String(l.gstRate), mrp: l.mrp ? String(l.mrp) : "",
+    total: null, gstRate: String(l.gstRate), mrp: l.mrp ? String(l.mrp) : "",
   })));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -180,17 +191,21 @@ function EditBill({ bill, products, onClose, onSaved }: { bill: PurchaseDTO; pro
   const set = (key: string, patch: Partial<LineForm>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
 
-  /** A newly picked product brings its own pack size, GST rate and MRP; going back to the saved one restores them. */
+  const rates = useMemo(() => lastRates(purchases, mode), [purchases, mode]);
+  const mrps = useMemo(() => lastMrps(purchases), [purchases]);
+
+  /** A newly picked product brings its own pack size, GST rate, MRP and price; going back to the saved one restores them. */
   function pickProduct(line: LineForm, productId: string) {
     const saved = bill.lines.find((l) => l.id === line.id && l.productId === productId);
     const p = productById.get(productId);
     const piece = isPieceItem(p?.name ?? "");
+    const key = p?.name.trim().toLowerCase() ?? "";
     set(line.key, {
-      productId, fresh: blankProduct, hsn: "",
-      sticksPerPack: String(saved?.sticksPerPack ?? p?.sticksPerPack ?? ""),
+      productId, fresh: blankProduct, hsn: "", total: null,
+      sticksPerPack: String(saved?.sticksPerPack ?? p?.sticksPerPack ?? ALIAS_PACK.get(key) ?? ""),
       unit: saved?.quantityUnit ?? (piece ? "PCS" : line.unit === "PCS" ? "M" : line.unit),
       gstRate: String(saved?.gstRate ?? p?.gstRate ?? 40),
-      mrp: String((saved ? saved.mrp : p?.mrp) ?? ""),
+      mrp: String((saved ? saved.mrp : p?.mrp ?? mrps.get(key)) ?? ""),
     });
   }
 
@@ -203,8 +218,28 @@ function EditBill({ bill, products, onClose, onSaved }: { bill: PurchaseDTO; pro
   const lineMrp = (l: LineForm) =>
     mode === "INCLUSIVE" || (mode === "EXCLUSIVE" && isNew(l) && (plainExclusive || l.unit === "PCS")) ? null : Number(l.mrp) || null;
 
+  /** Where an untouched price comes from: this bill's own line, else the product's last bill. */
+  function rateOf(l: LineForm) {
+    const saved = bill.lines.find((x) => x.id === l.id && x.productId === l.productId);
+    const found = saved
+      ? { rate: ratePerBase(saved), piece: saved.priceUnit === "PCS", from: null }
+      : (() => {
+          const name = productById.get(l.productId)?.name.trim().toLowerCase() ?? "";
+          const last = rates.get(name);
+          return last && { rate: last.rate, piece: isPieceItem(name), from: last.invoiceNo };
+        })();
+    // A rate per piece can't price a quantity in M, nor the other way round.
+    return found && found.piece === (l.unit === "PCS") ? found : undefined;
+  }
+  function totalOf(l: LineForm) {
+    if (l.total !== null) return l.total;
+    const r = rateOf(l);
+    const value = r ? totalAtRate(r.rate, Number(l.quantity), l.unit, l.unit === "PCS" ? 1 : Number(l.sticksPerPack)) : null;
+    return value === null ? "" : String(value);
+  }
+
   const figures = lines.map((l) => l.productId ? purchaseLine({
-    mode, quantity: Number(l.quantity), unit: l.unit, sticksPerPack: l.unit === "PCS" ? 1 : Number(l.sticksPerPack), total: Number(l.total), gstRate: Number(l.gstRate), mrp: lineMrp(l),
+    mode, quantity: Number(l.quantity), unit: l.unit, sticksPerPack: l.unit === "PCS" ? 1 : Number(l.sticksPerPack), total: Number(totalOf(l)), gstRate: Number(l.gstRate), mrp: lineMrp(l),
   }) : null);
   const allOk = lines.length > 0 && figures.every(Boolean) && lines.every((l) => !isNew(l) || newProductReady(l.fresh, l.mrp, l.hsn));
   const amount = round2(figures.reduce((a, f) => a + (f?.amount ?? 0), 0));
@@ -216,7 +251,7 @@ function EditBill({ bill, products, onClose, onSaved }: { bill: PurchaseDTO; pro
       const input: PurchaseUpdateInput = {
         supplierName, supplierGstin, invoiceNo, invoiceDate, priceMode: mode,
         knownLineIds: bill.lines.map((l) => l.id),
-        lines: lines.map((l) => ({ id: l.id, ...(isNew(l) ? { newProduct: newProductPayload(l.fresh, l.mrp, l.hsn) } : { productId: l.productId }), sticksPerPack: l.unit === "PCS" ? undefined : Number(l.sticksPerPack), quantity: Number(l.quantity), unit: l.unit, total: Number(l.total), gstRate: Number(l.gstRate), ...((lineMrp(l) ?? 0) > 0 ? { mrp: lineMrp(l)! } : {}) })),
+        lines: lines.map((l) => ({ id: l.id, ...(isNew(l) ? { newProduct: newProductPayload(l.fresh, l.mrp, l.hsn) } : { productId: l.productId }), sticksPerPack: l.unit === "PCS" ? undefined : Number(l.sticksPerPack), quantity: Number(l.quantity), unit: l.unit, total: Number(totalOf(l)), gstRate: Number(l.gstRate), ...((lineMrp(l) ?? 0) > 0 ? { mrp: lineMrp(l)! } : {}) })),
       };
       await api.updatePurchase(bill.id, input);
       await onSaved();
@@ -254,7 +289,7 @@ function EditBill({ bill, products, onClose, onSaved }: { bill: PurchaseDTO; pro
             const field = (text: string, key: "quantity" | "total" | "gstRate" | "mrp" | "sticksPerPack" | "hsn") => (
               <label className="min-w-0">
                 <span className="label">{text}</span>
-                <input aria-label={`${text} of ${label}`} className="input py-1" inputMode="decimal" value={l[key]} onChange={(e) => set(l.key, { [key]: e.target.value })} />
+                <input aria-label={`${text} of ${label}`} className="input py-1" inputMode="decimal" value={key === "total" ? totalOf(l) : l[key]} onChange={(e) => set(l.key, { [key]: e.target.value })} />
               </label>
             );
             return (
@@ -287,7 +322,7 @@ function EditBill({ bill, products, onClose, onSaved }: { bill: PurchaseDTO; pro
                   {l.productId && l.unit !== "PCS" && !p?.sticksPerPack && !bill.lines.some((x) => x.id === l.id && x.productId === l.productId) && field("Sticks per pack", "sticksPerPack")}
                 </div>
                 <p className="text-right text-sm tabular-nums">
-                  {figures[i] ? <>{formatMoney(figures[i]!.amount)} <span className="text-xs text-muted-foreground">· {figures[i]!.packs} {l.unit === "PCS" ? "pcs" : "packs"}</span></> : <span className="text-xs text-danger-foreground">fill in this line</span>}
+                  {figures[i] ? <>{formatMoney(figures[i]!.amount)} <span className="text-xs text-muted-foreground">· {figures[i]!.packs} {l.unit === "PCS" ? "pcs" : "packs"}{l.total === null && rateOf(l)?.from ? ` · rate from bill ${rateOf(l)!.from}` : ""}</span></> : <span className="text-xs text-danger-foreground">fill in this line</span>}
                 </p>
               </div>
             );
@@ -302,7 +337,7 @@ function EditBill({ bill, products, onClose, onSaved }: { bill: PurchaseDTO; pro
           </div>
           <p className="text-right text-sm font-semibold tabular-nums">Bill total {formatMoney(amount)}</p>
         </div>
-        <p className="text-xs text-muted-foreground">Stock moves by the change in packs of each product. Nothing changes until you save.</p>
+        <p className="text-xs text-muted-foreground">The total price follows the quantity until you type it. Stock moves by the change in packs of each product. Nothing changes until you save.</p>
         <div className="flex justify-end gap-2">
           <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>Cancel</button>
           <button type="button" className="btn btn-primary" onClick={() => void save()} disabled={saving || !allOk || !supplierName.trim() || !invoiceNo.trim()}>

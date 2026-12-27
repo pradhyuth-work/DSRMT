@@ -4,7 +4,7 @@ import { useMemo, useRef, useState } from "react";
 import { FileScan, Loader2, Plus, Trash2, Upload } from "lucide-react";
 import type { BulkReceiveRow, BulkReceiveResultRow, ProductDTO, PurchaseDTO, SupplierDTO } from "@/lib/types";
 import { formatMoney, round2 } from "@/lib/money";
-import { convertQty, isPieceItem, purchaseLine, ratePerBase, totalAtRate, type QtyUnit } from "@/lib/purchase";
+import { convertQty, isPieceItem, lastMrps, lastRates, purchaseLine, totalAtRate, type QtyUnit } from "@/lib/purchase";
 import { BILL_ALIASES } from "@/lib/bill-aliases";
 import type { TaxMode } from "@/lib/gst";
 import { ApiRequestError, api } from "./api-client";
@@ -102,31 +102,8 @@ export default function BulkReceiveModal({
   const [scanStatus, setScanStatus] = useState("");
   const [scanNotes, setScanNotes] = useState<string[]>([]);
 
-  /** Each product's most recent rate, from bills priced the same way (before GST, or including it). */
-  const lastRates = useMemo(() => {
-    const rates = new Map<string, { rate: number; invoiceNo: string }>();
-    // purchases come newest first, so the first one seen wins.
-    for (const p of purchases) {
-      if ((p.priceMode === "EXCLUSIVE") !== (priceMode === "EXCLUSIVE")) continue;
-      for (const l of p.lines) {
-        const key = l.productName.trim().toLowerCase();
-        if (!rates.has(key) && (l.priceUnit === "PCS") === isPieceItem(l.productName)) rates.set(key, { rate: ratePerBase(l), invoiceNo: p.invoiceNo });
-      }
-    }
-    return rates;
-  }, [purchases, priceMode]);
-
-  /** Each product's MRP on its latest bill, for products with none saved. */
-  const lastMrps = useMemo(() => {
-    const mrps = new Map<string, number>();
-    for (const p of purchases) {
-      for (const l of p.lines) {
-        const key = l.productName.trim().toLowerCase();
-        if (l.mrp && !mrps.has(key)) mrps.set(key, l.mrp);
-      }
-    }
-    return mrps;
-  }, [purchases]);
+  const rates = useMemo(() => lastRates(purchases, priceMode), [purchases, priceMode]);
+  const mrps = useMemo(() => lastMrps(purchases), [purchases]);
 
   const typedNo = invoiceNo.trim().toUpperCase();
   const duplicate = typedNo
@@ -210,14 +187,14 @@ export default function BulkReceiveModal({
     const sticks = r.sticksPerPack || String(p?.sticksPerPack ?? ALIAS_PACK.get(name.trim().toLowerCase()) ?? "");
     const hsn = r.hsnCode || (p?.hsnCode ?? "");
     const rate = r.gstRate || String(p?.gstRate ?? 40);
-    const mrp = r.mrp || String(p?.mrp ?? lastMrps.get(name.trim().toLowerCase()) ?? "");
+    const mrp = r.mrp || String(p?.mrp ?? mrps.get(name.trim().toLowerCase()) ?? "");
     const quantity = Number(r.quantity);
     // Piece items (Imli, Lemon) are always in pcs; everything else in M or packs.
     const piece = isPieceItem(name);
     const unit: QtyUnit = piece ? "PCS" : r.unit;
     const stickCount = piece ? 1 : Number(sticks);
     const packs = quantity > 0 && stickCount >= 1 ? convertQty(quantity, unit, stickCount).packs : null;
-    const last = lastRates.get(name.trim().toLowerCase());
+    const last = rates.get(name.trim().toLowerCase());
     const suggested = last ? totalAtRate(last.rate, quantity, unit, stickCount) : null;
     const price = r.price ?? (suggested === null ? "" : String(suggested));
     // Piece items are taxed on their price even on a cigarette bill.

@@ -102,7 +102,7 @@ export default function InventoryInwarding({
     <div className="space-y-6">
       <PageHead title="Inventory inwarding" sub="Enter the supplier bill with its prices. Stock goes up and the bill joins the purchase GST reports. Saved bills are under Purchases." />
       <Segmented label="Inwarding view" value={view} onChange={setView} options={[{ id: "record", label: "Record purchase" }, { id: "purchases", label: "Purchases" }]} />
-      {view === "purchases" && <PurchaseRegister products={products} onSaved={refresh} />}
+      {view === "purchases" && <PurchaseRegister products={products} purchases={purchases} onSaved={refresh} />}
 
       {/* Hidden, not removed, so a half-entered bill survives a look at Purchases. */}
       <div hidden={view !== "record"} className="space-y-6">

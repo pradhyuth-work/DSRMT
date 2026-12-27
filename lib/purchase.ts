@@ -80,3 +80,32 @@ export function financialYear(date: string): string {
   const start = m >= 4 ? y : y - 1;
   return `${start}-${String((start + 1) % 100).padStart(2, "0")}`;
 }
+
+/** A bill, newest first in a list, as far as prefilling needs it. */
+type PastBill = { invoiceNo: string; priceMode: TaxMode; lines: { productName: string; price: number; priceUnit: QtyUnit; sticksPerPack: number; mrp: number | null }[] };
+const productKey = (name: string) => name.trim().toLowerCase();
+
+/** Each product's most recent rate, from bills priced the same way (before GST, or including it). Keyed by lower-case name. */
+export function lastRates(bills: PastBill[], mode: TaxMode) {
+  const rates = new Map<string, { rate: number; invoiceNo: string }>();
+  for (const b of bills) {
+    if ((b.priceMode === "EXCLUSIVE") !== (mode === "EXCLUSIVE")) continue;
+    for (const l of b.lines) {
+      const key = productKey(l.productName);
+      if (!rates.has(key) && (l.priceUnit === "PCS") === isPieceItem(l.productName)) rates.set(key, { rate: ratePerBase(l), invoiceNo: b.invoiceNo });
+    }
+  }
+  return rates;
+}
+
+/** Each product's MRP on its latest bill, for products with none saved. Keyed by lower-case name. */
+export function lastMrps(bills: PastBill[]) {
+  const mrps = new Map<string, number>();
+  for (const b of bills) {
+    for (const l of b.lines) {
+      const key = productKey(l.productName);
+      if (l.mrp && !mrps.has(key)) mrps.set(key, l.mrp);
+    }
+  }
+  return mrps;
+}
