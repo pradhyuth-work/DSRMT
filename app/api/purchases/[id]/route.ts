@@ -122,6 +122,26 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
         });
       }
 
+      // A renumbered bill (or renamed supplier) takes its stock entries along; the inward history matches
+      // them to the bill by this reference, and would otherwise show the old number with no amount.
+      const oldRef = `${purchase.invoiceNo} · ${purchase.supplierName}`;
+      if (oldRef !== supplierRef) {
+        // The same number can come round again in a later year: stop at that bill's entries.
+        const later = await tx.purchase.findFirst({
+          where: { invoiceNo: purchase.invoiceNo, supplierName: purchase.supplierName, createdAt: { gt: purchase.createdAt } },
+          orderBy: { createdAt: "asc" }, select: { createdAt: true },
+        });
+        // Stock entries are written just before the bill itself, in the same save.
+        const sameSave = 2 * 60_000;
+        await tx.stockMovement.updateMany({
+          where: {
+            supplierRef: oldRef, productId: { in: ids },
+            createdAt: { gte: new Date(purchase.createdAt.getTime() - sameSave), ...(later ? { lt: new Date(later.createdAt.getTime() - sameSave) } : {}) },
+          },
+          data: { supplierRef },
+        });
+      }
+
       await tx.purchase.update({
         where: { id },
         data: { supplierName: input.supplierName, supplierGstin: input.supplierGstin, invoiceNo: input.invoiceNo, invoiceDate: date, financialYear: fy, priceMode: input.priceMode },
